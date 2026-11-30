@@ -1,0 +1,897 @@
+/* Thẻ Xinh – app.js  (đọc STYLE.md trước khi sửa giao diện) */
+(() => {
+'use strict';
+const CFG = window.THEXINH_CONFIG || {}, MS = window.THEXINH_MASCOTS;
+const LS = 'thexinh_v1', LSUI = 'thexinh_ui';
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+const ico = id => `<svg class="i"><use href="#${id}"/></svg>`;
+const mas = id => `<span class="ms">${MS.svgOf(id)}</span>`;
+const M = id => MS.pick(id);
+
+/* ================= NGÀY THÁNG & TIỀN ================= */
+const pad = n => String(n).padStart(2, '0');
+const dkey = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const pkey = k => { const [y, m, d] = k.split('-').map(Number); return new Date(y, m - 1, d); };
+const today = () => dkey(new Date());
+const fmt = k => { if (!k) return ''; const d = pkey(k); return `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()}`; };
+const fmtS = k => { const d = pkey(k); return `${pad(d.getDate())}/${pad(d.getMonth() + 1)}`; };
+const diffDays = (a, b) => Math.round((pkey(b) - pkey(a)) / 864e5);
+const DOWL = ['Chủ nhật', 'Thứ hai', 'Thứ ba', 'Thứ tư', 'Thứ năm', 'Thứ sáu', 'Thứ bảy'];
+const daysIn = ym => new Date(Math.floor(ym / 12), ym % 12 + 1, 0).getDate();
+const ymOf = k => { const d = pkey(k); return d.getFullYear() * 12 + d.getMonth(); };
+const ymKey = (ym, day) => `${Math.floor(ym / 12)}-${pad(ym % 12 + 1)}-${pad(Math.min(day, daysIn(ym)))}`;
+const monthLabel = ym => `Tháng ${ym % 12 + 1}/${Math.floor(ym / 12)}`;
+
+const vnd = n => (n < 0 ? '−' : '') + String(Math.round(Math.abs(n || 0))).replace(/\B(?=(\d{3})+(?!\d))/g, '.') + 'đ';
+function parseMoney(s) {
+  let t = String(s ?? '').toLowerCase().replace(/\s|đ|₫|vnd|vnđ/g, '').replace(/^[+-]/, '');
+  if (!t) return NaN;
+  let m = t.match(/^(\d+(?:[.,]\d+)?)(tr|triệu|trieu|m)(\d*)$/);
+  if (m) { const base = parseFloat(m[1].replace(',', '.')); const frac = m[3] ? parseFloat('0.' + m[3]) : 0; return Math.round((base + frac) * 1e6); }
+  m = t.match(/^(\d+(?:[.,]\d+)?)(k|nghìn|ngàn|ngan|nghin)$/);
+  if (m) return Math.round(parseFloat(m[1].replace(',', '.')) * 1000);
+  if (!/^[\d.,]+$/.test(t)) return NaN;
+  return parseInt(t.replace(/[.,]/g, ''), 10);
+}
+const moneyIn = v => (v ? String(v).replace(/\B(?=(\d{3})+(?!\d))/g, '.') : '');
+
+/* ================= LƯU TRỮ TRÊN MÁY ================= */
+let S = load();
+function load() {
+  try { const s = JSON.parse(localStorage.getItem(LS)); if (s && s.docs) return Object.assign({ queue: [], lastPull: null, groupId: null, groupName: null, invite: null }, s); } catch (e) {}
+  return { docs: {}, queue: [], lastPull: null, groupId: null, groupName: null, invite: null };
+}
+function save() { try { localStorage.setItem(LS, JSON.stringify(S)); } catch (e) {} }
+function put(id, kind, data, deleted = false) {
+  S.docs[id] = { id, kind, data, deleted, updated_at: new Date().toISOString() };
+  if (!S.queue.includes(id)) S.queue.push(id);
+  save(); scheduleSync();
+}
+function remove(id) { const d = S.docs[id]; put(id, d ? d.kind : 'x', d ? d.data : {}, true); }
+const docsOf = kind => Object.values(S.docs).filter(d => d.kind === kind && !d.deleted);
+
+let UI = Object.assign({ tab: 'home', month: ymOf(today()), card: 'all' }, (() => { try { return JSON.parse(localStorage.getItem(LSUI)) || {}; } catch (e) { return {}; } })());
+const saveUI = () => { try { localStorage.setItem(LSUI, JSON.stringify(UI)); } catch (e) {} };
+
+function settings() { const d = S.docs['setting:main']; return Object.assign({ remind: 5, mascot: 'heo' }, d && !d.deleted ? d.data : {}); }
+function setSettings(p) { put('setting:main', 'setting', Object.assign(settings(), p)); }
+
+/* ================= DỮ LIỆU: THẺ & GIAO DỊCH ================= */
+const TYPES = { chi: 'Chi tiêu', tt: 'Thanh toán', hoan: 'Hoàn tiền', phi: 'Phí / lãi' };
+const TYPE_EMOJI = { chi: '💳', tt: '💸', hoan: '🎉', phi: '⚠️' };
+const CATS = [
+  { id: 'an', n: 'Ăn uống', e: '🍜' }, { id: 'mua', n: 'Mua sắm', e: '🛍️' }, { id: 'online', n: 'Mua online', e: '🛒' },
+  { id: 'dilai', n: 'Đi lại', e: '🚕' }, { id: 'hoadon', n: 'Hoá đơn', e: '🧾' }, { id: 'giaitri', n: 'Giải trí', e: '🎬' },
+  { id: 'suckhoe', n: 'Sức khoẻ', e: '💊' }, { id: 'dulich', n: 'Du lịch', e: '✈️' }, { id: 'nuocngoai', n: 'Nước ngoài', e: '🌏' },
+  { id: 'hoc', n: 'Học tập', e: '📚' }, { id: 'khac', n: 'Khác', e: '🎁' }];
+const CAT = Object.fromEntries(CATS.map(c => [c.id, c]));
+const BANKS = ['Vietcombank', 'Techcombank', 'VPBank', 'TPBank', 'MB Bank', 'ACB', 'BIDV', 'VietinBank', 'Sacombank', 'HDBank', 'VIB', 'Shinhan', 'HSBC', 'Standard Chartered', 'UOB', 'OCB', 'SHB', 'MSB', 'Eximbank', 'Citibank'];
+
+const cards = () => docsOf('card').map(d => Object.assign({ id: d.id }, d.data)).sort((a, b) => (a.order || 0) - (b.order || 0));
+const cardById = id => { const d = S.docs[id]; return d && !d.deleted ? Object.assign({ id }, d.data) : null; };
+const txs = () => docsOf('tx').map(d => Object.assign({ id: d.id }, d.data));
+const cardLabel = c => c ? `${c.name || c.bank || 'Thẻ'}${c.last4 ? ' ••' + c.last4 : ''}` : 'Thẻ đã xoá';
+
+/* Kỳ sao kê: kỳ "ym" chốt vào ngày sao kê của tháng ym; hạn thanh toán là ngày dueDay sau đó */
+const stmtKey = (c, ym) => ymKey(ym, +c.stmtDay || 1);
+const dueYm = (c, ym) => (+c.dueDay > +c.stmtDay ? ym : ym + 1);
+const dueKey = (c, ym) => ymKey(dueYm(c, ym), +c.dueDay || 1);
+const stmtIdx = (c, k) => { const ym = ymOf(k); return k <= stmtKey(c, ym) ? ym : ym + 1; };
+
+/* Trả góp: chia gốc đều theo số kỳ, cộng phí mỗi kỳ, ghi vào từng kỳ sao kê kể từ kỳ có giao dịch */
+function instParts(c, t) {
+  const n = Math.max(1, +t.inst.months || 1), a = +t.amount || 0, fee = +t.inst.fee || 0, p = Math.floor(a / n), k0 = stmtIdx(c, t.date);
+  return Array.from({ length: n }, (_, i) => { const pr = i === n - 1 ? a - p * (n - 1) : p; return { stmt: k0 + i, date: stmtKey(c, k0 + i), principal: pr, amt: pr + fee }; });
+}
+function ledger(c, all) {
+  const out = [];
+  (all || txs()).filter(t => t.card === c.id).forEach(t => {
+    const a = +t.amount || 0;
+    if (t.type === 'chi' && t.inst && +t.inst.months > 1) instParts(c, t).forEach(p => out.push(Object.assign({ tx: t, inst: true }, p)));
+    else out.push({ tx: t, date: t.date, stmt: stmtIdx(c, t.date), amt: t.type === 'tt' || t.type === 'hoan' ? -a : a });
+  });
+  return out;
+}
+function cardState(c, all) {
+  const T = today(), L = ledger(c, all), lim = +c.limit || 0;
+  const cur = stmtIdx(c, T), K = cur - 1;
+  let posted = 0, locked = 0, B = 0, credAfter = 0, cycleSpend = 0, hasClosed = false;
+  L.forEach(p => {
+    if (p.date <= T) posted += p.amt; else if (p.inst) locked += p.principal;
+    if (p.stmt <= K) { B += p.amt; hasClosed = true; }
+    else if (p.amt < 0 && p.date <= T) credAfter += -p.amt;
+  });
+  (all || txs()).forEach(t => { if (t.card === c.id && (t.type === 'chi' || t.type === 'phi') && stmtIdx(c, t.date) === cur) cycleSpend += +t.amount || 0; });
+  const used = posted + locked, avail = lim - used;
+  const remain = Math.max(0, B - credAfter), due = dueKey(c, K), left = diffDays(T, due);
+  const remindDays = c.remind != null && c.remind !== '' ? +c.remind : settings().remind;
+  let level = 'none', text = 'Chưa có sao kê';
+  if (hasClosed && B > 0) {
+    if (remain <= 0) { level = 'ok'; text = `Đã trả đủ kỳ ${fmtS(stmtKey(c, K))} ✓`; }
+    else if (left < 0) { level = 'bad'; text = `Quá hạn ${-left} ngày`; }
+    else if (left === 0) { level = 'bad'; text = 'Hạn trả là hôm nay'; }
+    else { level = left <= remindDays ? 'warn' : 'info'; text = `Còn ${left} ngày đến hạn ${fmtS(due)}`; }
+  } else if (hasClosed) { level = 'ok'; text = 'Kỳ trước không có dư nợ'; }
+  return { posted, locked, used, avail, lim, K, cur, B, credAfter, remain, due, left, level, text, cycleSpend,
+    nextStmt: stmtKey(c, cur), nextDue: dueKey(c, cur), L };
+}
+const cycleRange = (c, ym) => { const prev = pkey(stmtKey(c, ym - 1)); prev.setDate(prev.getDate() + 1); return [dkey(prev), stmtKey(c, ym)]; };
+
+/* ================= SUPABASE & ĐỒNG BỘ ================= */
+let sb = null, session = null, syncing = false, syncTimer = null, syncErr = '';
+try { if (window.supabase && CFG.supabaseUrl && CFG.supabaseKey) sb = window.supabase.createClient(CFG.supabaseUrl, CFG.supabaseKey, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: false, storageKey: 'thexinh-auth' } }); } catch (e) { sb = null; }
+
+function setSync() {
+  const el = $('#sync'); if (!el) return;
+  let t = '', c = '';
+  const n = S.queue.length;
+  if (!sb) t = 'Lưu trên máy';
+  else if (!session) t = 'Chưa đăng nhập';
+  else if (!S.groupId) t = 'Đang chuẩn bị…';
+  else if (!navigator.onLine) { t = n ? `Chờ mạng (${n})` : 'Ngoại tuyến'; c = 'wait'; }
+  else if (syncing) t = 'Đang đồng bộ…';
+  else if (syncErr) { t = 'Lỗi đồng bộ'; c = 'wait'; }
+  else if (n) { t = `Chờ gửi (${n})`; c = 'wait'; }
+  else { t = 'Đã đồng bộ ✓'; c = 'ok'; }
+  el.textContent = t; el.className = 'sync ' + c;
+}
+function scheduleSync() { clearTimeout(syncTimer); syncTimer = setTimeout(sync, 900); setSync(); }
+async function sync() {
+  if (!sb || !session || !S.groupId || syncing || !navigator.onLine) return setSync();
+  syncing = true; syncErr = ''; setSync();
+  try {
+    while (S.queue.length) {
+      const ids = S.queue.slice(0, 200), snap = {};
+      const rows = ids.map(id => S.docs[id]).filter(Boolean).map(d => { snap[d.id] = d.updated_at; return { group_id: S.groupId, id: d.id, kind: d.kind, data: d.data, deleted: !!d.deleted }; });
+      if (rows.length) { const { error } = await sb.from('thexinh_docs').upsert(rows, { onConflict: 'group_id,id' }); if (error) throw error; }
+      S.queue = S.queue.filter(id => !ids.includes(id) || (S.docs[id] && S.docs[id].updated_at !== snap[id]));
+      save(); if (ids.every(id => S.queue.includes(id))) break;
+    }
+    let changed = false, more = true;
+    while (more) {
+      let q = sb.from('thexinh_docs').select('id,kind,data,deleted,updated_at').eq('group_id', S.groupId).order('updated_at', { ascending: true }).limit(1000);
+      if (S.lastPull) q = q.gt('updated_at', new Date(new Date(S.lastPull).getTime() - 10000).toISOString());
+      const { data, error } = await q; if (error) throw error;
+      for (const r of data) {
+        if (!S.queue.includes(r.id)) { const l = S.docs[r.id]; if (!l || JSON.stringify(l.data) !== JSON.stringify(r.data) || l.deleted !== r.deleted) changed = true; S.docs[r.id] = { id: r.id, kind: r.kind, data: r.data, deleted: r.deleted, updated_at: r.updated_at }; }
+        if (!S.lastPull || new Date(r.updated_at) > new Date(S.lastPull)) S.lastPull = r.updated_at;
+      }
+      more = data.length === 1000;
+    }
+    save(); if (changed) rerender();
+  } catch (e) { syncErr = (e && e.message) || 'lỗi'; console.warn('sync', e); }
+  syncing = false; setSync();
+}
+async function afterLogin() {
+  try {
+    await sb.rpc('thexinh_accept_invites');
+    const { data, error } = await sb.from('thexinh_members').select('group_id, thexinh_groups(id,name,invite_code)').eq('user_id', session.user.id);
+    if (error) throw error;
+    const gs = (data || []).map(x => x.thexinh_groups).filter(Boolean);
+    const cur = gs.find(g => g.id === S.groupId);
+    if (cur) { S.groupName = cur.name; S.invite = cur.invite_code; save(); }
+    else if (gs.length) useGroup(gs[0], !S.groupId);
+    else { // chưa có ví nào: tự tạo ví riêng, đưa dữ liệu trên máy lên
+      const r = await sb.rpc('thexinh_create_group', { p_name: 'Ví thẻ của tôi' }); if (r.error) throw r.error; useGroup(r.data, true);
+    }
+  } catch (e) { toast('Chưa kết nối được ví: ' + viErr(e)); }
+  setSync(); sync();
+}
+function useGroup(g, keepLocal) {
+  if (!keepLocal) { S.docs = {}; S.queue = []; }
+  else S.queue = Object.keys(S.docs);
+  S.groupId = g.id; S.groupName = g.name; S.invite = g.invite_code; S.lastPull = null;
+  save(); render(); sync();
+}
+function viErr(e) {
+  const m = (e && (e.message || e.error_description)) || String(e);
+  if (/rate limit|too many/i.test(m)) return 'Supabase đang giới hạn email (khoảng 2 email/giờ cho cả app). Đợi một lúc rồi bấm gửi đúng 1 lần nhé.';
+  if (/only request this after/i.test(m)) return 'Vừa gửi rồi, đợi 1 phút rồi thử lại nhé.';
+  if (/invalid|expired/i.test(m) && /otp|token/i.test(m)) return 'Mã không đúng hoặc đã hết hạn.';
+  if (/Mã mời/.test(m)) return 'Mã mời không đúng.';
+  if (/fetch|network/i.test(m)) return 'Không có mạng.';
+  if (/relation .* does not exist|schema cache/i.test(m)) return 'Chưa tạo bảng trên Supabase (chạy file supabase.sql).';
+  return m;
+}
+/* Đăng nhập từ link trong email (bài học từ app Tâm hồn ăn uống: iPhone cần "mã chuyển") */
+const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const isStandalone = (window.matchMedia && matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true;
+let pendingTransfer = null;
+(() => {
+  const h = location.hash || ''; if (!/access_token=|error_code=|error=/.test(h)) return;
+  const p = new URLSearchParams(h.slice(1)); history.replaceState(null, '', location.pathname + location.search);
+  if (p.get('error') || p.get('error_code')) { pendingTransfer = { err: p.get('error_code') || p.get('error') }; return; }
+  pendingTransfer = { at: p.get('access_token'), rt: p.get('refresh_token') };
+})();
+function transferSheet() {
+  const t = pendingTransfer; pendingTransfer = null; if (!t) return;
+  if (t.err) return openSheet(`${shead('Link đã hết hạn')}<p class="sub">Link đăng nhập này đã dùng rồi hoặc đã quá hạn. Mở app Thẻ Xinh, bấm Cài đặt → Đăng nhập để gửi link mới nhé.</p>`);
+  if (!t.at || (isIOS && !isStandalone)) {
+    openSheet(`${shead('Còn 1 bước nữa')}
+      <p class="sub">Đây là trình duyệt, chưa phải app Thẻ Xinh. Công chúa copy mã bên dưới, mở app Thẻ Xinh ngoài màn hình chính rồi dán vào ô đăng nhập.</p>
+      <input class="in" id="f-transfer" readonly value="${esc(t.rt)}" style="font-size:22px;letter-spacing:2px;text-align:center;margin-top:12px">
+      <button class="btn block" style="margin-top:12px" data-act="copyTransfer">Copy mã</button>
+      <p class="mini">Mã chỉ dùng được 1 lần. Không cần mở lại email.</p>`);
+    return;
+  }
+  sb.auth.setSession({ access_token: t.at, refresh_token: t.rt }).then(({ error }) => { if (error) toast(viErr(error)); else toast('Đăng nhập thành công!'); });
+}
+if (sb) {
+  sb.auth.onAuthStateChange((ev, s) => { const was = session; session = s; if ((ev === 'SIGNED_IN' || ev === 'TOKEN_REFRESHED') && !was && s) { closeSheet(); setTimeout(afterLogin, 0); } if (ev === 'SIGNED_OUT') session = null; setSync(); });
+  sb.auth.getSession().then(({ data }) => { session = data.session; if (session) afterLogin(); setSync(); transferSheet(); });
+} else setTimeout(transferSheet, 0);
+window.addEventListener('online', () => sync());
+window.addEventListener('offline', setSync);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState !== 'visible') return; if (sb && !session) sb.auth.getSession().then(({ data }) => { if (data.session && !session) { session = data.session; closeSheet(); afterLogin(); } }); sync(); rerender(); });
+setInterval(() => { if (document.visibilityState === 'visible') sync(); }, 20000);
+
+/* ================= KHUNG GIAO DIỆN ================= */
+const view = $('#view');
+function render() {
+  document.querySelectorAll('.tabs [data-tab]').forEach(b => b.classList.toggle('on', b.dataset.tab === UI.tab));
+  $('#brand').innerHTML = MS.svgOf(settings().mascot);
+  const f = { home: renderHome, tx: renderTx, gop: renderGop }[UI.tab] || renderHome;
+  const y = window.scrollY; view.innerHTML = f(); if (render.keep) window.scrollTo(0, y); render.keep = false;
+  setSync(); if (sheetRefresh) sheetRefresh();
+}
+const rerender = () => { render.keep = true; render(); };
+let sheetRefresh = null;
+function openSheet(html, refresh) {
+  $('#layer').innerHTML = `<div class="veil" data-veil><div class="sheet" role="dialog" aria-modal="true"><div class="grab"></div><div id="sheetBody">${html}</div></div></div>`;
+  sheetRefresh = refresh || null; document.body.style.overflow = 'hidden';
+}
+function setSheet(html) { const b = $('#sheetBody'); if (b) { const sc = b.parentElement.scrollTop; b.innerHTML = html; b.parentElement.scrollTop = sc; } }
+function closeSheet() { $('#layer').innerHTML = ''; sheetRefresh = null; document.body.style.overflow = ''; }
+const shead = t => `<div class="shead"><h2>${t}</h2><button class="iconbtn" data-act="close" aria-label="Đóng">${ico('i-close')}</button></div>`;
+let toastT = null;
+function toast(msg, undo) {
+  clearTimeout(toastT); const l = document.createElement('div'); l.className = 'toast'; l.setAttribute('role', 'status');
+  l.innerHTML = `<span>${esc(msg)}</span>${undo ? '<button class="btn sm">Hoàn tác</button>' : ''}`;
+  document.querySelectorAll('.toast').forEach(t => t.remove()); document.body.appendChild(l);
+  if (undo) l.querySelector('button').onclick = () => { undo(); l.remove(); };
+  toastT = setTimeout(() => l.remove(), undo ? 6000 : 3500);
+}
+const pillCls = lv => ({ ok: 'ok', warn: 'warn', bad: 'bad' }[lv] || '');
+
+/* ================= TAB: TỔNG QUAN ================= */
+function ccHTML(c, st) {
+  const m = M(c.mascot), pct = st.lim > 0 ? Math.max(0, Math.min(100, st.used / st.lim * 100)) : 0;
+  return `<button type="button" class="cc" data-act="card" data-id="${esc(c.id)}" style="background:${m.card}">
+    ${mas(m.id)}
+    <div class="bank">${esc(c.bank || 'Ngân hàng')}</div>
+    <div class="nm">${esc(c.name || c.bank || 'Thẻ của mình')}</div>
+    <div class="num">•••• ${esc(c.last4 || '····')}</div>
+    <div class="avail">Còn dùng được <b>${vnd(st.avail)}</b></div>
+    <div class="bar" aria-label="Đã dùng ${Math.round(pct)}% hạn mức"><i style="width:${pct}%"></i></div>
+    <div class="foot"><span class="pill glass">Hạn mức ${vnd(st.lim)}</span><span class="pill ${pillCls(st.level) || 'glass'}">${esc(st.text)}</span></div>
+  </button>`;
+}
+function renderHome() {
+  const cs = cards(), all = txs();
+  if (!cs.length) return `<div class="card hello">${mas(settings().mascot)}<div><h2>Chào công chúa!</h2><p class="sub">Thêm thẻ tín dụng đầu tiên để em canh hạn mức và ngày trả nợ giúp nhé.</p></div></div>
+    <div class="empty"><div class="parade">${['heo', 'meo', 'kilan', 'cao', 'coc'].map(mas).join('')}</div><p>Mỗi thẻ được chọn một linh vật riêng.</p><button class="btn" data-act="addCard">${ico('i-plus')} Thêm thẻ đầu tiên</button></div>`;
+  const sts = cs.map(c => [c, cardState(c, all)]);
+  const debt = sts.reduce((s, [, x]) => s + Math.max(0, x.used), 0), avail = sts.reduce((s, [, x]) => s + x.avail, 0);
+  const dueList = sts.filter(([, x]) => x.remain > 0).sort((a, b) => a[1].due.localeCompare(b[1].due));
+  const totalDue = dueList.reduce((s, [, x]) => s + x.remain, 0);
+  return `
+  <div class="card hello">${mas(settings().mascot)}<div style="flex:1;min-width:0"><h2>Chào công chúa!</h2><p class="sub">${dueList.length ? `Có ${dueList.length} thẻ cần thanh toán, tổng <b class="money">${vnd(totalDue)}</b>.` : 'Không có thẻ nào đang chờ thanh toán.'}</p></div></div>
+  <div class="stats" style="margin:-2px 0 4px"><div class="stat"><div class="k">Tổng dư nợ</div><div class="v">${vnd(debt)}</div></div><div class="stat"><div class="k">Còn dùng được</div><div class="v">${vnd(avail)}</div></div></div>
+  <button type="button" class="askbox" data-act="advisor"><span class="ms">${MS.svgOf('meo')}</span><span class="grow"><b>Sắp mua gì?</b><br><span class="t2">Em chọn giúp thẻ quẹt lợi nhất</span></span>${ico('i-search')}</button>
+  ${dueList.length ? `<div class="sec-h"><h2>Cần thanh toán</h2></div><div class="card" style="padding:6px 14px"><ul class="rows">${dueList.map(([c, x]) => `
+    <li class="row tap" data-act="pay" data-id="${esc(c.id)}"><span class="dot" style="background:${M(c.mascot).bg}">${MS.svgOf(c.mascot)}</span>
+    <div class="grow"><div class="t1">${esc(cardLabel(c))}</div><div class="t2">Hạn ${fmt(x.due)}</div></div>
+    <div><div class="amt">${vnd(x.remain)}</div><span class="pill ${pillCls(x.level)}" style="font-size:14px">${x.left < 0 ? 'Quá hạn' : x.left === 0 ? 'Hôm nay' : 'Còn ' + x.left + ' ngày'}</span></div></li>`).join('')}</ul></div>` : ''}
+  <div class="sec-h"><h2>Thẻ của công chúa</h2></div>
+  ${sts.map(([c, x]) => ccHTML(c, x)).join('')}
+  <button class="add-cc" data-act="addCard">${ico('i-plus')} Thêm thẻ</button>`;
+}
+
+/* ================= CHI TIẾT THẺ ================= */
+function cardSheet(id) {
+  const draw = () => {
+    const c = cardById(id); if (!c) return closeSheet();
+    const st = cardState(c), m = M(c.mascot), [cf, ct] = cycleRange(c, st.cur);
+    const recent = txs().filter(t => t.card === id).sort((a, b) => b.date.localeCompare(a.date) || (b.at || 0) - (a.at || 0)).slice(0, 6);
+    const plans = st.L.filter(p => p.inst).reduce((o, p) => { (o[p.tx.id] = o[p.tx.id] || []).push(p); return o; }, {});
+    const past = [st.K, st.K - 1, st.K - 2].map(k => ({ k, bal: st.L.filter(p => p.stmt <= k).reduce((s, p) => s + p.amt, 0) }));
+    return `${shead(esc(c.name || c.bank || 'Thẻ'))}
+      ${ccHTML(c, st).replace('data-act="card"', 'data-act="editCard"')}
+      <button class="btn soft block" style="margin-bottom:14px" data-act="benefits" data-id="${esc(id)}">🎁 Ưu đãi của thẻ (${(c.benefits || []).filter(benValid).length})</button>
+      <div class="stats" style="margin-top:0"><div class="stat"><div class="k">Dư nợ đã ghi</div><div class="v">${vnd(st.posted)}</div></div><div class="stat"><div class="k">Trả góp còn giữ</div><div class="v">${vnd(st.locked)}</div></div></div>
+      <div class="box"><h3>Kỳ sao kê ${fmt(stmtKey(c, st.K))}</h3>
+        ${st.B > 0 ? `<div class="kv"><span>Số tiền sao kê</span><b>${vnd(st.B)}</b></div><div class="kv"><span>Đã trả / hoàn sau sao kê</span><b>${vnd(st.credAfter)}</b></div>
+        <div class="kv"><span>Còn phải trả</span><b style="color:${st.remain > 0 ? 'var(--bad)' : 'var(--ok)'}">${vnd(st.remain)}</b></div><div class="kv"><span>Hạn thanh toán</span><b>${fmt(st.due)}</b></div>
+        <div style="margin-top:6px"><span class="pill ${pillCls(st.level)}">${esc(st.text)}</span></div>
+        ${st.remain > 0 ? `<button class="btn block" style="margin-top:12px" data-act="pay" data-id="${esc(id)}">Ghi đã thanh toán</button>` : ''}`
+        : `<p class="sub" style="margin-top:4px">${st.B < 0 ? `Thẻ đang dư ${vnd(-st.B)} (trả thừa / hoàn tiền).` : 'Kỳ này không có dư nợ cần trả.'}</p>`}
+      </div>
+      <div class="box"><h3>Kỳ hiện tại</h3>
+        <div class="kv"><span>Từ ${fmt(cf)} đến ${fmt(ct)}</span></div>
+        <div class="kv"><span>Đã chi trong kỳ</span><b>${vnd(st.cycleSpend)}</b></div>
+        <div class="kv"><span>Ngày sao kê tới</span><b>${fmt(st.nextStmt)}</b></div>
+        <div class="kv"><span>Hạn trả kỳ tới</span><b>${fmt(st.nextDue)}</b></div>
+      </div>
+      ${Object.keys(plans).length ? `<div class="box"><h3>Trả góp trên thẻ này</h3><ul class="rows">${Object.values(plans).map(ps => planRow(ps)).join('')}</ul></div>` : ''}
+      <div class="box"><h3>Các kỳ trước</h3>${past.map(p => `<div class="kv"><span>Sao kê ${fmt(stmtKey(c, p.k))}</span><b>${vnd(p.bal)}</b></div>`).join('')}<p class="mini">Số dư cuối mỗi kỳ (đã trừ các khoản trả trước ngày sao kê).</p></div>
+      <div class="sec-h" style="margin-top:16px"><h3>Giao dịch gần đây</h3><button class="btn sm sec" data-act="cardTx" data-id="${esc(id)}">Xem hết</button></div>
+      ${recent.length ? `<div class="box" style="margin-top:0;padding:4px 12px"><ul class="rows">${recent.map(txRow).join('')}</ul></div>` : '<p class="sub" style="margin:0 6px">Chưa có giao dịch.</p>'}
+      <div class="btns"><button class="btn soft" data-act="addTx" data-card="${esc(id)}">${ico('i-plus')} Giao dịch</button><button class="btn sec" data-act="editCard" data-id="${esc(id)}">Sửa thẻ</button></div>
+      <div class="btns"><button class="btn sec" data-act="ics" data-id="${esc(id)}">${ico('i-cal')} Nhắc hạn trên lịch điện thoại</button></div>
+      <p class="mini" style="text-align:center;margin-top:10px">Linh vật: ${esc(m.name)}</p>`;
+  };
+  openSheet(draw(), () => setSheet(draw()));
+}
+function planRow(ps) {
+  const t = ps[0].tx, T = today(), done = ps.filter(p => p.date <= T).length, n = ps.length, left = ps.filter(p => p.date > T).reduce((s, p) => s + p.principal, 0), c = cardById(t.card);
+  return `<li class="row tap" data-act="editTx" data-id="${esc(t.id)}"><span class="dot" style="background:${c ? M(c.mascot).bg : '#fff'}">${c ? MS.svgOf(c.mascot) : '💳'}</span>
+    <div class="grow"><div class="t1">${esc(t.note || 'Trả góp')}</div><div class="t2">${esc(cardLabel(c))} · đã góp ${done}/${n} kỳ · còn gốc ${vnd(left)}</div>
+    <div class="bar" style="height:10px"><i style="width:${done / n * 100}%;background:${c ? M(c.mascot).main : 'var(--pink)'}"></i></div></div>
+    <div class="amt">${vnd(ps[Math.min(done, n - 1)].amt)}<div class="t2">/tháng</div></div></li>`;
+}
+
+/* ================= TAB: GIAO DỊCH ================= */
+function txRow(t) {
+  const c = cardById(t.card), inn = t.type === 'tt' || t.type === 'hoan';
+  const ic = t.type === 'chi' ? (CAT[t.cat] || CAT.khac).e : TYPE_EMOJI[t.type];
+  const sub = [UI.tab === 'tx' && UI.card !== 'all' ? '' : cardLabel(c), t.type !== 'chi' ? TYPES[t.type] : (CAT[t.cat] || CAT.khac).n, t.inst && +t.inst.months > 1 ? `góp ${t.inst.months} tháng` : ''].filter(Boolean).join(' · ');
+  return `<li class="row tap" data-act="editTx" data-id="${esc(t.id)}"><span class="dot" style="background:${c ? M(c.mascot).bg : '#fff'}">${ic}</span>
+    <div class="grow"><div class="t1">${esc(t.note || TYPES[t.type])}</div><div class="t2">${esc(sub)}</div></div>
+    <div class="amt ${inn ? 'plus' : ''}">${inn ? '+' : '−'}${vnd(t.amount)}</div></li>`;
+}
+function renderTx() {
+  const cs = cards();
+  if (UI.card !== 'all' && !cardById(UI.card)) UI.card = 'all';
+  const list = txs().filter(t => ymOf(t.date) === UI.month && (UI.card === 'all' || t.card === UI.card)).sort((a, b) => b.date.localeCompare(a.date) || (b.at || 0) - (a.at || 0));
+  const sum = k => list.filter(t => k.includes(t.type)).reduce((s, t) => s + (+t.amount || 0), 0);
+  const groups = {}; list.forEach(t => (groups[t.date] = groups[t.date] || []).push(t));
+  return `<div class="monthbar"><button class="iconbtn" data-act="month" data-d="-1" aria-label="Tháng trước">${ico('i-left')}</button><b>${monthLabel(UI.month)}</b><button class="iconbtn" data-act="month" data-d="1" aria-label="Tháng sau">${ico('i-right')}</button></div>
+  <div class="chips"><button class="chip txt ${UI.card === 'all' ? 'on' : ''}" data-act="fcard" data-id="all">Tất cả thẻ</button>${cs.map(c => `<button class="chip ${UI.card === c.id ? 'on' : ''}" data-act="fcard" data-id="${esc(c.id)}">${mas(c.mascot)}${esc(c.name || c.bank)}</button>`).join('')}</div>
+  <div class="stats" style="margin-top:4px"><div class="stat"><div class="k">Đã chi</div><div class="v">${vnd(sum(['chi', 'phi']))}</div></div><div class="stat"><div class="k">Đã trả + hoàn</div><div class="v" style="color:var(--ok)">${vnd(sum(['tt', 'hoan']))}</div></div></div>
+  <div class="btns"><button class="btn sec sm" data-act="paste">${ico('i-paste')} Dán danh sách giao dịch</button></div>
+  ${!cs.length ? `<div class="empty"><p>Thêm thẻ trước rồi mới ghi giao dịch được nhé.</p><button class="btn" data-act="addCard">Thêm thẻ</button></div>` :
+    !list.length ? `<div class="empty"><div class="parade">${mas('meo')}</div><p>Tháng này chưa có giao dịch nào.</p><button class="btn" data-act="addTx">${ico('i-plus')} Thêm giao dịch</button></div>` :
+    Object.keys(groups).map(d => `<div class="day-h">${DOWL[pkey(d).getDay()]}, ${fmt(d)}</div><div class="card" style="padding:2px 12px;margin-bottom:6px"><ul class="rows">${groups[d].map(txRow).join('')}</ul></div>`).join('')}`;
+}
+
+/* ================= TAB: TRẢ GÓP ================= */
+function renderGop() {
+  const all = txs(), T = today();
+  const plans = [];
+  cards().forEach(c => { const L = ledger(c, all).filter(p => p.inst); const g = {}; L.forEach(p => (g[p.tx.id] = g[p.tx.id] || []).push(p)); Object.values(g).forEach(ps => plans.push(ps)); });
+  const active = plans.filter(ps => ps.some(p => p.date > T)), done = plans.filter(ps => !ps.some(p => p.date > T));
+  const monthly = active.reduce((s, ps) => { const nx = ps.find(p => p.date > T); return s + (nx ? nx.amt : 0); }, 0);
+  const left = active.reduce((s, ps) => s + ps.filter(p => p.date > T).reduce((a, p) => a + p.principal, 0), 0);
+  return `<div class="card hello">${mas('coc')}<div style="flex:1;min-width:0"><h2>Trả góp</h2><p class="sub">Mỗi tháng góp khoảng <b class="money">${vnd(monthly)}</b>. Gốc còn lại <b class="money">${vnd(left)}</b>.</p></div></div>
+  ${active.length ? `<div class="card" style="padding:4px 12px"><ul class="rows">${active.map(planRow).join('')}</ul></div>` : `<div class="empty"><p>Chưa có khoản trả góp nào. Khi thêm giao dịch chi tiêu, bật “Trả góp” và chọn số tháng.</p><button class="btn" data-act="addTx">${ico('i-plus')} Thêm giao dịch</button></div>`}
+  ${done.length ? `<div class="sec-h"><h2>Đã góp xong</h2></div><div class="card" style="padding:4px 12px"><ul class="rows">${done.map(planRow).join('')}</ul></div>` : ''}`;
+}
+
+/* ================= FORM THẺ ================= */
+let cardF = null;
+function cardForm(id) {
+  const c = id ? cardById(id) : null, used = cards().map(x => x.mascot);
+  cardF = { id, mascot: c ? c.mascot : (MS.list.find(m => !used.includes(m.id)) || MS.list[0]).id };
+  openSheet(`${shead(c ? 'Sửa thẻ' : 'Thêm thẻ')}
+    <label class="f">Chọn linh vật cho thẻ</label>
+    <div class="grid5" id="mgrid">${mpicker(cardF.mascot)}</div>
+    <label class="f" for="c-name">Tên gợi nhớ</label><input class="in" id="c-name" placeholder="Thẻ đi chợ" value="${esc(c ? c.name : '')}">
+    <label class="f" for="c-bank">Ngân hàng</label><input class="in" id="c-bank" list="banks" placeholder="Vietcombank" value="${esc(c ? c.bank : '')}"><datalist id="banks">${BANKS.map(b => `<option value="${b}">`).join('')}</datalist>
+    <div class="two"><div><label class="f" for="c-last4">4 số cuối</label><input class="in" id="c-last4" inputmode="numeric" maxlength="4" placeholder="1234" value="${esc(c ? c.last4 : '')}"></div>
+      <div><label class="f" for="c-limit">Hạn mức</label><input class="in" id="c-limit" inputmode="decimal" data-money="h-limit" placeholder="50.000.000" value="${esc(c ? moneyIn(c.limit) : '')}"></div></div>
+    <p class="hint" id="h-limit"></p>
+    <div class="two"><div><label class="f" for="c-stmt">Ngày sao kê</label><input class="in" id="c-stmt" type="number" inputmode="numeric" min="1" max="31" placeholder="20" value="${esc(c ? c.stmtDay : '')}"></div>
+      <div><label class="f" for="c-due">Hạn thanh toán</label><input class="in" id="c-due" type="number" inputmode="numeric" min="1" max="31" placeholder="5" value="${esc(c ? c.dueDay : '')}"></div></div>
+    <p class="hint">Ghi ngày trong tháng, ví dụ sao kê ngày 20, hạn trả ngày 5 tháng sau.</p>
+    <label class="f" for="c-remind">Nhắc trước hạn (số ngày)</label><input class="in" id="c-remind" type="number" inputmode="numeric" min="0" max="20" value="${esc(c && c.remind != null ? c.remind : settings().remind)}">
+    <p class="mini">🔒 App chỉ lưu 4 số cuối. Không nhập số thẻ đầy đủ hay mã CVV.</p>
+    <button class="btn block" style="margin-top:16px" data-act="saveCard">${c ? 'Lưu thay đổi' : 'Thêm thẻ'}</button>
+    ${c ? `<button class="btn danger block" style="margin-top:10px" data-act="delCard" data-id="${esc(id)}">Xoá thẻ</button>` : ''}`);
+  moneyHints();
+}
+const mpicker = sel => MS.list.map(m => `<button type="button" class="mpick ${m.id === sel ? 'on' : ''}" data-act="pickM" data-m="${m.id}" aria-pressed="${m.id === sel}"><span class="ms" style="background:${m.bg}">${MS.svgOf(m.id)}</span>${esc(m.name)}</button>`).join('');
+
+/* ================= FORM GIAO DỊCH ================= */
+let txF = null;
+function txForm(id, preset) {
+  const cs = cards(); if (!cs.length) { toast('Thêm thẻ trước nhé'); return cardForm(); }
+  const t = id ? Object.assign({ id }, S.docs[id].data) : null;
+  txF = Object.assign({ id, type: t ? t.type : 'chi', card: t ? t.card : (UI.card !== 'all' && cardById(UI.card) ? UI.card : cs[0].id), cat: t ? t.cat || 'khac' : 'an', inst: !!(t && t.inst && +t.inst.months > 1) }, preset || {});
+  const draw = () => `${shead(t ? 'Sửa giao dịch' : 'Thêm giao dịch')}
+    <div class="seg">${Object.keys(TYPES).map(k => `<button type="button" class="${txF.type === k ? 'on' : ''}" data-act="ttype" data-t="${k}">${TYPES[k]}</button>`).join('')}</div>
+    <label class="f" for="t-amt">Số tiền</label>
+    <input class="in big" id="t-amt" inputmode="decimal" data-money="h-amt" placeholder="0" value="${esc(txF.amtStr != null ? txF.amtStr : t ? moneyIn(t.amount) : (preset && preset.amount ? moneyIn(preset.amount) : ''))}">
+    <p class="hint" id="h-amt" style="text-align:center"></p>
+    <div class="chips" style="justify-content:center"><button type="button" class="chip txt" data-act="zeros">+000</button><button type="button" class="chip txt" data-act="clearAmt">Xoá</button></div>
+    <label class="f">Thẻ</label>
+    <div class="chips">${cs.map(c => `<button type="button" class="chip ${txF.card === c.id ? 'on' : ''}" data-act="tcard" data-id="${esc(c.id)}">${mas(c.mascot)}${esc(cardLabel(c))}</button>`).join('')}</div>
+    <div class="two"><div><label class="f" for="t-date">Ngày</label><input class="in" id="t-date" type="date" value="${esc(txF.date || (t ? t.date : today()))}"></div>
+      <div><label class="f" for="t-note">Nội dung</label><input class="in" id="t-note" placeholder="${txF.type === 'tt' ? 'Trả nợ thẻ' : txF.type === 'hoan' ? 'Cashback' : 'Grab, Shopee…'}" value="${esc(txF.note != null ? txF.note : t ? t.note : '')}"></div></div>
+    ${txF.type === 'chi' ? `<label class="f">Danh mục</label><div class="catg">${CATS.map(x => `<button type="button" class="${txF.cat === x.id ? 'on' : ''}" data-act="tcat" data-c="${x.id}">${x.e} ${x.n}</button>`).join('')}</div>
+    <label class="switch"><span>Trả góp</span><input type="checkbox" id="t-inst" ${txF.inst ? 'checked' : ''} data-act="tinst"></label>
+    ${txF.inst ? `<div class="two"><div><label class="f" for="t-months">Số tháng</label><select class="in" id="t-months">${[3, 6, 9, 12, 18, 24, 36].map(n => `<option ${+(txF.months || (t && t.inst ? t.inst.months : 6)) === n ? 'selected' : ''}>${n}</option>`).join('')}</select></div>
+      <div><label class="f" for="t-fee">Phí mỗi tháng</label><input class="in" id="t-fee" inputmode="decimal" data-money="h-fee" placeholder="0" value="${esc(txF.feeStr != null ? txF.feeStr : t && t.inst ? moneyIn(t.inst.fee) : '')}"></div></div><p class="hint" id="h-fee"></p>
+      <p class="mini">Góp bắt đầu từ kỳ sao kê có giao dịch này. Phần gốc chưa góp vẫn giữ hạn mức.</p>` : ''}` : ''}
+    <button class="btn block" style="margin-top:18px" data-act="saveTx">${t ? 'Lưu thay đổi' : 'Lưu giao dịch'}</button>
+    ${t ? `<button class="btn danger block" style="margin-top:10px" data-act="delTx" data-id="${esc(id)}">Xoá giao dịch</button>` : ''}`;
+  openSheet(draw(), () => { keepTxF(); setSheet(draw()); moneyHints(); });
+  txForm.draw = () => { keepTxF(); setSheet(draw()); moneyHints(); };
+  moneyHints();
+  if (!t) setTimeout(() => { const i = $('#t-amt'); if (i && !i.value) i.focus(); }, 250);
+}
+function keepTxF() {
+  if (!txF) return; const g = s => { const e = $(s); return e ? e.value : undefined; };
+  ['amtStr', 'note', 'date', 'months', 'feeStr'].forEach((k, i) => { const v = g(['#t-amt', '#t-note', '#t-date', '#t-months', '#t-fee'][i]); if (v !== undefined) txF[k] = v; });
+}
+function moneyHints() { document.querySelectorAll('[data-money]').forEach(i => { const h = document.getElementById(i.dataset.money); if (!h) return; const v = parseMoney(i.value); h.textContent = i.value.trim() ? (isNaN(v) ? 'Chưa hiểu số tiền này' : '= ' + vnd(v)) : ''; }); }
+
+/* Ghi thanh toán nhanh */
+function payForm(id) { const c = cardById(id), st = cardState(c); txForm(null, { type: 'tt', card: id, amount: st.remain, note: `Trả sao kê ${fmtS(stmtKey(c, st.K))}` }); }
+
+/* ================= DÁN DANH SÁCH ================= */
+function parseDate(s) {
+  const m = String(s).trim().match(/^(\d{1,2})[/.-](\d{1,2})(?:[/.-](\d{2,4}))?$/); if (!m) { const iso = String(s).trim().match(/^(\d{4})-(\d{2})-(\d{2})$/); return iso ? s.trim() : null; }
+  const d = +m[1], mo = +m[2]; let y = m[3] ? +m[3] : new Date().getFullYear(); if (y < 100) y += 2000;
+  if (!m[3]) { const now = new Date(); if (mo > now.getMonth() + 1) y -= 1; }
+  if (mo < 1 || mo > 12 || d < 1 || d > 31) return null; return `${y}-${pad(mo)}-${pad(d)}`;
+}
+function parseType(s) {
+  const t = String(s || '').toLowerCase(); let type = 'chi';
+  if (/hoàn|hoan|cash ?back|refund/.test(t)) type = 'hoan'; else if (/^tt|thanh toán|thanh toan|trả nợ|tra no|payment|^trả$|^tra$/.test(t)) type = 'tt'; else if (/phí|phi|lãi|lai|fee|interest/.test(t)) type = 'phi';
+  const g = t.match(/góp\s*(\d+)|gop\s*(\d+)/); return { type, months: g ? +(g[1] || g[2]) : 0 };
+}
+function parseCat(s) { const t = String(s || '').toLowerCase().trim(); if (!t) return 'khac'; const c = CATS.find(x => x.n.toLowerCase() === t || x.id === t || x.n.toLowerCase().startsWith(t)); return c ? c.id : 'khac'; }
+function parseLines(text) {
+  const ok = [], bad = [];
+  text.split(/\n+/).map(x => x.trim()).filter(Boolean).forEach(line => {
+    if (/^ngày\s*[|;]/i.test(line)) return;
+    const p = line.split(/\s*[|;\t]\s*/);
+    const date = parseDate(p[0] || ''), amt = parseMoney(p[1] || '');
+    if (!date || !(amt > 0)) return bad.push(line);
+    const ty = parseType(p[3]); const neg = /^\s*-/.test(p[1] || '');
+    let type = ty.type; if (!p[3] && neg) type = 'hoan';
+    ok.push({ date, amount: amt, note: (p[2] || '').trim(), type, cat: type === 'chi' ? parseCat(p[4]) : '', months: ty.months });
+  });
+  return { ok, bad };
+}
+let pasteCard = null;
+function pasteSheet() {
+  const cs = cards(); if (!cs.length) { toast('Thêm thẻ trước nhé'); return cardForm(); }
+  pasteCard = pasteCard && cardById(pasteCard) ? pasteCard : (UI.card !== 'all' && cardById(UI.card) ? UI.card : cs[0].id);
+  const draw = () => `${shead('Dán danh sách giao dịch')}
+    <p class="sub">Gửi ảnh sao kê cho Claude, Claude trả về danh sách. Copy rồi dán vào đây. Mỗi dòng một giao dịch:</p>
+    <div class="box" style="font-size:15px"><b>ngày | số tiền | nội dung | loại | danh mục</b><br>28/11/2026 | 150.000 | Grab | chi | Đi lại<br>30/11/2026 | 5.000.000 | Trả nợ | tt<br>01/12/2026 | 12.000.000 | iPhone | chi góp 6 | Mua sắm</div>
+    <p class="mini">Loại: chi, tt (thanh toán), hoàn, phí. Bỏ trống = chi.</p>
+    <label class="f">Vào thẻ</label>
+    <div class="chips">${cs.map(c => `<button type="button" class="chip ${pasteCard === c.id ? 'on' : ''}" data-act="pcard" data-id="${esc(c.id)}">${mas(c.mascot)}${esc(cardLabel(c))}</button>`).join('')}</div>
+    <textarea class="in" id="p-text" placeholder="Dán vào đây…" style="margin-top:8px">${esc(pasteSheet.text || '')}</textarea>
+    <p class="hint" id="p-hint"></p>
+    <button class="btn block" style="margin-top:12px" data-act="pasteSave">Nhập vào thẻ</button>`;
+  openSheet(draw(), () => { const e = $('#p-text'); if (e) pasteSheet.text = e.value; setSheet(draw()); pasteHint(); });
+  pasteHint();
+}
+function pasteHint() { const e = $('#p-text'), h = $('#p-hint'); if (!e || !h) return; const r = parseLines(e.value); h.textContent = e.value.trim() ? `Đọc được ${r.ok.length} giao dịch${r.bad.length ? `, ${r.bad.length} dòng chưa hiểu` : ''}.` : ''; }
+const sameTx = (a, b) => a.card === b.card && a.date === b.date && +a.amount === +b.amount && a.type === b.type && String(a.note || '').trim().toLowerCase() === String(b.note || '').trim().toLowerCase();
+function importRows(rows, cardId) {
+  const ex = txs(); let n = 0, dup = 0;
+  rows.forEach(r => {
+    const t = { card: cardId, date: r.date, amount: r.amount, type: r.type, note: r.note, cat: r.cat || (r.type === 'chi' ? 'khac' : ''), at: Date.now() + n };
+    if (r.months > 1 && r.type === 'chi') t.inst = { months: r.months, fee: +r.fee || 0 };
+    if (ex.some(x => sameTx(x, t))) { dup++; return; }
+    put('t:' + uid(), 'tx', t); ex.push(t); n++;
+  });
+  return { n, dup };
+}
+
+/* ================= ƯU ĐÃI CỦA THẺ ================= */
+const norm = s => String(s ?? '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/đ/g, 'd').replace(/\s+/g, ' ').trim();
+const BK = { hoan: { n: 'Hoàn tiền', e: '💰' }, giam: { n: 'Giảm giá', e: '🏷️' }, diem: { n: 'Tích điểm', e: '⭐' }, tragop: { n: 'Trả góp 0%', e: '📆' }, khac: { n: 'Đặc quyền', e: '✨' } };
+/* Từ khoá thường gặp → danh mục, để hiểu câu "mua đồ Shopee", "đi Grab", "ăn Highlands"… (viết không dấu) */
+function detectCats(q) {
+  const qn = ' ' + norm(q) + ' ', found = new Set();
+  Object.entries({ online: ['shopee', 'lazada', 'tiki', 'tiktok', 'sendo', 'amazon', 'taobao', 'online'], an: ['an', 'uong', 'nha hang', 'cafe', 'ca phe', 'highlands', 'starbucks', 'phuc long', 'katinat', 'tra sua', 'kfc', 'lotteria', 'jollibee', 'pizza', 'grabfood', 'shopeefood', 'baemin', 'buffet', 'lau'],
+      dilai: ['grab', 'be', 'xanh sm', 'taxi', 'gojek', 'xang', 'petrolimex', 'gui xe'], mua: ['sieu thi', 'winmart', 'coopmart', 'aeon', 'lotte mart', 'bach hoa xanh', 'quan ao', 'uniqlo', 'zara', 'my pham', 'guardian', 'hasaki', 'dien may', 'the gioi di dong', 'cellphones', 'mua sam', 'do dung'],
+      hoadon: ['hoa don', 'tien dien', 'tien nuoc', 'internet', 'wifi', 'cuoc', 'viettel', 'vnpt', 'mobifone', 'bao hiem'], giaitri: ['cgv', 'lotte cinema', 'galaxy', 'xem phim', 'netflix', 'spotify', 'youtube', 'game', 'steam', 'karaoke'],
+      suckhoe: ['benh vien', 'phong kham', 'thuoc', 'pharmacity', 'long chau', 'nha khoa', 'spa', 'gym'], dulich: ['ve may bay', 'vietjet', 'vietnam airlines', 'bamboo', 'khach san', 'resort', 'agoda', 'booking', 'traveloka', 'klook', 'du lich', 'tour'],
+      nuocngoai: ['nuoc ngoai', 'quoc te', 'usd', 'ngoai te', 'nhat', 'han quoc', 'thai lan', 'singapore', 'chau au', 'trung quoc', 'du hoc'], hoc: ['hoc phi', 'khoa hoc', 'sach', 'fahasa', 'ielts'] }).forEach(([c, phrases]) => {
+    if (phrases.some(p => qn.includes(' ' + p + ' ') || (p.length > 4 && qn.includes(p)))) found.add(c);
+  });
+  if (found.has('online')) found.add('mua');
+  return [...found];
+}
+const kwList = b => String(b.kw || '').split(/[,;\n]/).map(norm).filter(Boolean);
+const benValid = b => !b.to || b.to >= today();
+/* Ưu đãi có áp dụng cho món định mua không: 'all' (mọi chi tiêu) | 'kw' (đúng nơi) | 'cat' (đúng danh mục) | null */
+function benMatch(b, qn, cats) {
+  const kws = kwList(b), bc = b.cats || [];
+  if (kws.some(k => k === 'tat ca' || k === '*' || k === 'moi chi tieu')) return 'all';
+  if (!kws.length && !bc.length) return 'all';
+  if (kws.some(k => qn.includes(k))) return 'kw';
+  if (bc.some(x => cats.includes(x))) return 'cat';
+  return null;
+}
+const benRaw = (b, amt) => (b.kind === 'hoan' || b.kind === 'diem' || b.kind === 'giam') ? (+b.rate ? amt * b.rate / 100 : (+b.fixed || 0)) : 0;
+function benEarned(c, b, cur, all) { // đã "ăn" ưu đãi này bao nhiêu trong kỳ hiện tại (ước tính từ giao dịch đã ghi)
+  return (all || txs()).filter(t => t.card === c.id && t.type === 'chi' && stmtIdx(c, t.date) === cur && !(+b.min && +t.amount < +b.min) && benMatch(b, norm(t.note), [t.cat]))
+    .reduce((s, t) => s + benRaw(b, +t.amount || 0), 0);
+}
+const benLevel = b => (+b.rate ? `${String(b.rate).replace('.', ',')}%` : +b.fixed ? vnd(b.fixed) : '');
+function benText(b) {
+  const where = [kwList(b).length ? String(b.kw).split(/[,;]/).map(x => x.trim()).filter(Boolean).join(', ') : '', (b.cats || []).map(x => CAT[x] ? CAT[x].n : '').filter(Boolean).join(', ')].filter(Boolean).join(' · ') || 'Mọi chi tiêu';
+  return [where, +b.cap ? `tối đa ${vnd(b.cap)}/kỳ` : '', +b.min ? `từ ${vnd(b.min)}/giao dịch` : '', b.to ? `đến ${fmt(b.to)}` : ''].filter(Boolean).join(' · ');
+}
+
+function benefitSheet(cid) {
+  const draw = () => {
+    const c = cardById(cid); if (!c) return closeSheet();
+    const bs = (c.benefits || []).slice().sort((a, b) => benValid(b) - benValid(a)), m = M(c.mascot);
+    return `${shead('Ưu đãi thẻ')}
+      <div class="card hello full" style="background:${m.card}">${mas(m.id)}<div style="flex:1;min-width:0"><h3>${esc(cardLabel(c))}</h3><p>${esc(c.bank || '')}${c.annualFee ? ' · phí thường niên ' + vnd(c.annualFee) : ''}</p></div></div>
+      ${bs.length ? bs.map(b => `<button type="button" class="ben ${benValid(b) ? '' : 'old'}" data-act="editBen" data-card="${esc(cid)}" data-id="${esc(b.id)}">
+        <span class="be">${BK[b.kind] ? BK[b.kind].e : '✨'}</span><span class="grow"><b>${esc(b.title || BK[b.kind].n)}</b>${benLevel(b) ? ` <span class="pill" style="font-size:15px">${benLevel(b)}</span>` : ''}<br><span class="t2">${esc(benText(b))}</span>${b.note ? `<br><span class="t2">${esc(b.note)}</span>` : ''}${benValid(b) ? '' : '<br><span class="pill bad" style="font-size:14px">Đã hết hạn</span>'}</span></button>`).join('')
+        : `<div class="empty"><p>Chưa có ưu đãi nào. Thêm tay, hoặc nhờ Claude tra ưu đãi của thẻ rồi dán vào.</p></div>`}
+      <div class="btns"><button class="btn" data-act="addBen" data-card="${esc(cid)}">Thêm ưu đãi</button><button class="btn sec" data-act="pasteBen" data-card="${esc(cid)}">Dán danh sách</button></div>
+      <div class="box"><h3>Thông tin chung</h3>
+        <label class="f" for="b-fee">Phí thường niên</label><input class="in" id="b-fee" inputmode="decimal" data-money="h-bfee" value="${esc(moneyIn(c.annualFee))}" placeholder="0"><p class="hint" id="h-bfee"></p>
+        <label class="f" for="b-note">Ghi chú (điều kiện miễn phí, phòng chờ sân bay…)</label><textarea class="in" id="b-note" style="min-height:90px">${esc(c.perkNote || '')}</textarea>
+        <button class="btn sec block" style="margin-top:10px" data-act="saveBenInfo" data-card="${esc(cid)}">Lưu thông tin</button></div>`;
+  };
+  openSheet(draw(), () => setSheet(draw())); moneyHints();
+}
+let benF = null;
+function benForm(cid, bid) {
+  const c = cardById(cid), b = bid ? (c.benefits || []).find(x => x.id === bid) : null;
+  benF = { cid, bid, kind: b ? b.kind : 'hoan', cats: b ? (b.cats || []).slice() : [] };
+  const draw = () => `${shead(b ? 'Sửa ưu đãi' : 'Thêm ưu đãi')}
+    <div class="seg" style="grid-template-columns:repeat(5,1fr)">${Object.keys(BK).map(k => `<button type="button" class="${benF.kind === k ? 'on' : ''}" data-act="bkind" data-k="${k}">${BK[k].e}<br>${BK[k].n.replace(' 0%', '')}</button>`).join('')}</div>
+    <label class="f" for="bf-title">Tên ưu đãi</label><input class="in" id="bf-title" placeholder="Hoàn tiền mua sắm online" value="${esc(benF.title != null ? benF.title : b ? b.title : '')}">
+    ${['hoan', 'giam', 'diem'].includes(benF.kind) ? `<label class="f" for="bf-level">Mức ${benF.kind === 'diem' ? '(quy ra % giá trị)' : ''}</label><input class="in" id="bf-level" placeholder="10% hoặc 50k" value="${esc(benF.level != null ? benF.level : b ? (b.rate ? b.rate + '%' : b.fixed ? moneyIn(b.fixed) : '') : '')}">` : ''}
+    <label class="f" for="bf-kw">Áp dụng ở đâu (từ khoá, cách nhau dấu phẩy)</label><input class="in" id="bf-kw" placeholder="shopee, lazada, tiki" value="${esc(benF.kw != null ? benF.kw : b ? b.kw : '')}">
+    <p class="hint">Để trống từ khoá và danh mục = áp dụng cho mọi chi tiêu.</p>
+    <label class="f">Hoặc theo danh mục</label><div class="catg">${CATS.map(x => `<button type="button" class="${benF.cats.includes(x.id) ? 'on' : ''}" data-act="bcat" data-c="${x.id}">${x.e} ${x.n}</button>`).join('')}</div>
+    ${['hoan', 'giam', 'diem'].includes(benF.kind) ? `<div class="two"><div><label class="f" for="bf-cap">Tối đa mỗi kỳ</label><input class="in" id="bf-cap" inputmode="decimal" placeholder="300k" value="${esc(benF.cap != null ? benF.cap : b && b.cap ? moneyIn(b.cap) : '')}"></div>
+      <div><label class="f" for="bf-min">Chi tối thiểu</label><input class="in" id="bf-min" inputmode="decimal" placeholder="0" value="${esc(benF.min != null ? benF.min : b && b.min ? moneyIn(b.min) : '')}"></div></div>` : ''}
+    <label class="f" for="bf-to">Hạn ưu đãi (bỏ trống nếu không hạn)</label><input class="in" id="bf-to" type="date" value="${esc(benF.to != null ? benF.to : b ? b.to || '' : '')}">
+    <label class="f" for="bf-note">Ghi chú</label><input class="in" id="bf-note" placeholder="Thứ 6 hằng tuần, nhập mã…" value="${esc(benF.note != null ? benF.note : b ? b.note || '' : '')}">
+    <button class="btn block" style="margin-top:16px" data-act="saveBen">${b ? 'Lưu ưu đãi' : 'Thêm ưu đãi'}</button>
+    ${b ? `<button class="btn danger block" style="margin-top:10px" data-act="delBen">Xoá ưu đãi</button>` : ''}
+    <button class="btn ghost block" style="margin-top:6px" data-act="backBen">← Quay lại danh sách ưu đãi</button>`;
+  const keep = () => { [['title', '#bf-title'], ['level', '#bf-level'], ['kw', '#bf-kw'], ['cap', '#bf-cap'], ['min', '#bf-min'], ['to', '#bf-to'], ['note', '#bf-note']].forEach(([k, q]) => { const e = $(q); if (e) benF[k] = e.value; }); };
+  benForm.redraw = () => { keep(); setSheet(draw()); };
+  benForm.keep = keep;
+  openSheet(draw());
+}
+function parseLevel(s) { const t = String(s || '').trim(); if (!t) return {}; if (/%/.test(t)) return { rate: parseFloat(t.replace(',', '.')) || 0 }; const v = parseMoney(t); return isNaN(v) ? {} : { fixed: v }; }
+function parseBenLines(text) {
+  const ok = [], bad = [];
+  text.split(/\n+/).map(x => x.trim()).filter(Boolean).forEach(line => {
+    if (/^tên\s*(ưu đãi)?\s*[|;]/i.test(line)) return;
+    const p = line.split(/\s*[|;\t]\s*/); if (p.length < 3 || !p[0]) return bad.push(line);
+    const kn = norm(p[2]); const kind = /hoan|cash/.test(kn) ? 'hoan' : /giam|discount|voucher/.test(kn) ? 'giam' : /diem|point|dam/.test(kn) ? 'diem' : /gop/.test(kn) ? 'tragop' : 'khac';
+    const where = String(p[1] || '').split(/,/).map(x => x.trim()).filter(Boolean), cats = [], kw = [];
+    where.forEach(w => { const c = CATS.find(x => norm(x.n) === norm(w) || x.id === norm(w)); if (c) cats.push(c.id); else kw.push(w); });
+    const cap = parseMoney(p[4]), min = parseMoney(p[5]), to = parseDate(p[6] || '');
+    ok.push(Object.assign({ id: 'b' + uid(), title: p[0], kw: kw.join(', '), cats, kind, cap: cap > 0 ? cap : 0, min: min > 0 ? min : 0, to: to || '', note: p[7] || '' }, parseLevel(p[3])));
+  });
+  return { ok, bad };
+}
+function pasteBenSheet(cid) {
+  const c = cardById(cid);
+  openSheet(`${shead('Dán danh sách ưu đãi')}
+    <p class="sub">Vào thẻ <b>${esc(cardLabel(c))}</b>. Mỗi dòng một ưu đãi:</p>
+    <div class="box" style="font-size:15px"><b>tên | áp dụng ở | loại | mức | tối đa/kỳ | chi tối thiểu | hạn đến | ghi chú</b><br>Hoàn tiền online | shopee, lazada, tiki | hoàn | 10% | 300k | 0 | 31/12/2026<br>Hoàn mọi chi tiêu | tất cả | hoàn | 0,3% | | |<br>Trả góp 0% | Mua sắm | trả góp | | | 3tr | | kỳ hạn 6 tháng</div>
+    <p class="mini">Loại: hoàn, giảm, điểm, trả góp, khác. "Áp dụng ở" ghi tên cửa hàng hoặc tên danh mục (Ăn uống, Du lịch…).</p>
+    <textarea class="in" id="pb-text" placeholder="Dán vào đây…" style="margin-top:8px"></textarea><p class="hint" id="pb-hint"></p>
+    <label class="switch"><span>Xoá ưu đãi cũ của thẻ này trước khi dán</span><input type="checkbox" id="pb-replace"></label>
+    <button class="btn block" style="margin-top:12px" data-act="pasteBenSave" data-card="${esc(cid)}">Lưu ưu đãi</button>`);
+}
+
+/* ================= NÊN QUẸT THẺ NÀO? ================= */
+let adv = { q: '', amt: '', cats: [] };
+function advise(q, amount, extraCats) {
+  const T = today(), all = txs(), qn = norm(q), cats = [...new Set([...detectCats(q), ...(extraCats || [])])];
+  const res = cards().map(c => {
+    const st = cardState(c, all), cur = stmtIdx(c, T), due = dueKey(c, cur), free = diffDays(T, due), notes = [], warns = [], perks = [];
+    let best = null;
+    (c.benefits || []).filter(benValid).forEach(b => {
+      const how = benMatch(b, qn, cats); if (!how) return;
+      if (b.kind === 'tragop' || b.kind === 'khac') { if (how !== 'all' || b.kind === 'khac') perks.push(b); return; }
+      let value = 0, rate = +b.rate || 0, capLeft = Infinity, short = false;
+      if (+b.cap) capLeft = Math.max(0, +b.cap - benEarned(c, b, cur, all));
+      if (amount > 0) { if (+b.min && amount < +b.min) short = true; else value = Math.min(benRaw(b, amount), capLeft); }
+      const sc = amount > 0 ? value + (how === 'all' ? 0 : 0.5) : (capLeft > 0 ? (rate || (+b.fixed ? 1 : 0)) : 0) + (how === 'all' ? 0 : 0.01);
+      if (!best || sc > best.sc) best = { b, how, value, capLeft, short, sc };
+    });
+    if (best) {
+      const b = best.b, lv = benLevel(b);
+      notes.push(`${BK[b.kind].e} ${b.title || BK[b.kind].n}${lv ? ' ' + lv : ''}${best.how === 'all' ? ' (mọi chi tiêu)' : ''}`);
+      if (best.capLeft !== Infinity) notes.push(best.capLeft > 0 ? `Còn khoảng ${vnd(best.capLeft)} ưu đãi trong kỳ này` : 'Đã hết hạn mức ưu đãi kỳ này');
+      if (best.short) warns.push(`Cần chi từ ${vnd(b.min)} mới được ưu đãi`);
+      if (b.note) notes.push(b.note);
+    } else if (!(c.benefits || []).length) warns.push('Chưa nhập ưu đãi cho thẻ này');
+    else notes.push('Không có ưu đãi khớp với món này');
+    perks.forEach(b => notes.push(`${BK[b.kind].e} ${b.title || BK[b.kind].n}${b.note ? ': ' + b.note : ''}`));
+    notes.push(`🗓️ Miễn lãi tới ${fmt(due)} (${free} ngày)`);
+    if (amount > 0 && st.avail < amount) warns.push(`Không đủ hạn mức (còn ${vnd(st.avail)})`);
+    if (st.level === 'bad') warns.push(`Thẻ đang ${st.text.toLowerCase()}, nên trả trước`);
+    const value = best && amount > 0 ? best.value : 0, rate = best ? (+best.b.rate || 0) : 0;
+    let score = amount > 0 ? value * 1000 + free : (best && best.capLeft > 0 ? (rate || 0.5) * 1e5 : 0) + free;
+    if (perks.length) score += 0.5;
+    if (amount > 0 && st.avail < amount) score -= 1e15;
+    if (st.level === 'bad') score -= 1e9;
+    return { c, st, value, rate, best, free, notes, warns, score };
+  }).sort((a, b) => b.score - a.score);
+  return { res, cats };
+}
+function advisorSheet(preset) {
+  if (preset != null) adv.q = preset;
+  if (!cards().length) { toast('Thêm thẻ trước nhé'); return cardForm(); }
+  const QUICK = ['Shopee', 'Grab', 'Siêu thị', 'Ăn uống', 'Vé máy bay', 'Khách sạn', 'Hoá đơn điện', 'Mua ở nước ngoài'];
+  const results = () => {
+    const amount = parseMoney(adv.amt), { res, cats } = advise(adv.q, amount > 0 ? amount : 0, adv.cats);
+    if (!adv.q.trim() && !adv.cats.length && !(amount > 0)) return `<p class="sub" style="margin:14px 6px">Gõ món định mua, nơi mua hoặc chọn nhanh bên trên, em xếp hạng các thẻ cho công chúa.</p>`;
+    return `${cats.length ? `<p class="mini" style="margin:10px 6px 4px">Em hiểu là: ${cats.map(x => CAT[x] ? CAT[x].e + ' ' + CAT[x].n : '').join(', ')}</p>` : ''}
+      ${res.map((r, i) => { const m = M(r.c.mascot); return `<div class="advc ${i === 0 && r.score > -1e8 ? 'best' : ''}" style="background:${m.card}">
+        <div class="advh">${mas(m.id)}<div class="grow"><div class="t1">${i === 0 && r.score > -1e8 ? '<span class="pill ok" style="font-size:14px">Nên dùng</span><br>' : ''}${esc(cardLabel(r.c))}</div>
+        <div class="advv">${amount > 0 ? (r.value > 0 ? `≈ ${vnd(r.value)}` : '0đ ưu đãi') : r.best && r.best.capLeft > 0 && r.rate ? `${String(r.rate).replace('.', ',')}%` : r.best && r.best.capLeft > 0 && benLevel(r.best.b) ? benLevel(r.best.b) : '—'}</div></div></div>
+        <ul class="advl">${r.notes.map(n => `<li>${esc(n)}</li>`).join('')}${r.warns.map(n => `<li class="w">⚠️ ${esc(n)}</li>`).join('')}</ul></div>`; }).join('')}
+      <p class="mini" style="margin:8px 6px">Số tiền ưu đãi là ước tính theo ưu đãi công chúa đã nhập và giao dịch đã ghi trong kỳ. Ưu đãi ngân hàng hay đổi, nhớ cập nhật trong trang Ưu đãi của từng thẻ.</p>`;
+  };
+  const draw = () => `${shead('Nên quẹt thẻ nào?')}
+    <label class="f" for="a-q">Định mua gì, ở đâu?</label>
+    <input class="in" id="a-q" placeholder="Mua đồ trên Shopee" value="${esc(adv.q)}" autocomplete="off">
+    <div class="chips" style="margin-top:8px">${QUICK.map(q => `<button type="button" class="chip txt" data-act="advQ" data-q="${esc(q)}">${esc(q)}</button>`).join('')}</div>
+    <label class="f" for="a-amt">Số tiền (không bắt buộc)</label>
+    <input class="in" id="a-amt" inputmode="decimal" data-money="h-aamt" placeholder="2tr" value="${esc(adv.amt)}"><p class="hint" id="h-aamt"></p>
+    <div id="advRes">${results()}</div>`;
+  openSheet(draw(), () => { const r = $('#advRes'); if (r) r.innerHTML = results(); });
+  advisorSheet.update = () => { const r = $('#advRes'); if (r) r.innerHTML = results(); };
+  moneyHints();
+}
+
+/* ================= NHẮC TRÊN LỊCH (.ics) ================= */
+function icsFor(c) {
+  const st = cardState(c), due = st.remain > 0 && st.left >= 0 ? st.due : st.nextDue, d = due.replace(/-/g, ''), r = c.remind != null && c.remind !== '' ? +c.remind : settings().remind;
+  const now = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+/, '');
+  const alarm = trig => `BEGIN:VALARM\r\nACTION:DISPLAY\r\nDESCRIPTION:Sắp đến hạn trả thẻ\r\nTRIGGER:${trig}\r\nEND:VALARM\r\n`;
+  return `BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//The Xinh//VI\r\nCALSCALE:GREGORIAN\r\nBEGIN:VEVENT\r\nUID:${c.id.replace(/[^a-z0-9]/gi, '')}-due@thexinh\r\nDTSTAMP:${now}\r\nDTSTART:${d}T090000\r\nDURATION:PT30M\r\nRRULE:FREQ=MONTHLY;BYMONTHDAY=${+c.dueDay}\r\nSUMMARY:Trả thẻ ${cardLabel(c)}\r\nDESCRIPTION:Mở app Thẻ Xinh để xem số tiền cần trả.\r\n${r > 0 ? alarm(`-P${r}D`) : ''}${alarm('-P1D')}END:VEVENT\r\nEND:VCALENDAR\r\n`;
+}
+
+/* ================= CÀI ĐẶT & TÀI KHOẢN ================= */
+function settingsSheet() {
+  const st = settings();
+  const draw = () => `${shead('Cài đặt')}
+    <div class="box" style="margin-top:4px">
+      <h3>Tài khoản & đồng bộ</h3>
+      ${!sb ? '<p class="sub">Không tải được phần đồng bộ, app đang lưu trên máy này.</p>' : !session ? `<p class="sub" style="margin:4px 0 10px">Đăng nhập bằng email để dữ liệu được sao lưu và dùng trên nhiều máy.</p><button class="btn block" data-act="login">Đăng nhập bằng email</button>` : `
+        <p class="sub">Đang đăng nhập: <b>${esc(session.user.email)}</b></p>
+        ${S.groupId ? `<p class="sub">Ví: <b>${esc(S.groupName || 'Ví thẻ của tôi')}</b> · mã mời <b style="letter-spacing:2px">${esc(S.invite || '…')}</b></p>` : ''}
+        <div class="btns"><button class="btn sm sec" data-act="syncNow">Đồng bộ ngay</button><button class="btn sm sec" data-act="members">Dùng chung</button><button class="btn sm ghost" data-act="logout">Đăng xuất</button></div>
+        ${!isStandalone ? `<button class="btn soft block" style="margin-top:10px" data-act="handoff">Chuyển đăng nhập sang app Thẻ Xinh</button>` : ''}
+        ${syncErr ? `<p class="mini" style="color:var(--bad)">Lỗi gần nhất: ${esc(syncErr)}</p>` : ''}`}
+    </div>
+    <div class="box"><h3>Nhắc hạn</h3><label class="f" for="s-remind" style="margin-top:6px">Mặc định nhắc trước (ngày)</label>
+      <div class="two"><input class="in" id="s-remind" type="number" inputmode="numeric" min="0" max="20" value="${esc(st.remind)}"><button class="btn sec" data-act="saveRemind">Lưu</button></div>
+      <p class="mini">Thẻ sắp đến hạn hiện cảnh báo trên Tổng quan. Muốn điện thoại tự báo: mở thẻ → “Nhắc hạn trên lịch điện thoại”.</p></div>
+    <div class="box"><h3>Kho linh vật</h3><p class="sub" style="margin-bottom:8px">Chọn linh vật đại diện app (góc trên).</p><div class="grid5">${MS.list.map(m => `<button type="button" class="mpick ${m.id === settings().mascot ? 'on' : ''}" data-act="appM" data-m="${m.id}"><span class="ms" style="background:${m.bg}">${MS.svgOf(m.id)}</span>${esc(m.name)}</button>`).join('')}</div></div>
+    <div class="box"><h3>Sao lưu dữ liệu</h3>
+      <div class="btns"><button class="btn sec" data-act="export">Xuất file JSON</button><label class="btn sec" style="cursor:pointer">Nhập file JSON<input type="file" accept="application/json,.json" id="f-import" hidden></label></div>
+      <button class="btn sec block" style="margin-top:10px" data-act="paste">${ico('i-paste')} Dán danh sách giao dịch</button></div>
+    <div class="box"><h3>Cài app lên màn hình chính</h3>
+      <p class="mini"><b>iPhone (Safari):</b> bấm nút Chia sẻ ⬆️ → “Thêm vào MH chính”.<br><b>Android (Chrome):</b> bấm ⋮ → “Cài đặt ứng dụng” hoặc “Thêm vào màn hình chính”.</p></div>
+    <p class="mini" style="text-align:center">Thẻ Xinh · phiên bản ${esc(CFG.version || '1.0.0')}</p>`;
+  openSheet(draw(), () => setSheet(draw()));
+}
+let loginEmail = '';
+function loginSheet(step) {
+  if (step === 'code') openSheet(`${shead('Mở email để đăng nhập')}
+    ${loginEmail ? `<p class="sub">Em đã gửi email tới <b>${esc(loginEmail)}</b>.</p>` : ''}
+    <ol class="steps"><li>Mở email <b>mới nhất</b> “Your sign-in link”.</li><li><b>Bấm vào</b> chữ <b>Sign in</b>. Trang web sẽ hiện một <b>mã</b>, bấm <b>Copy mã</b>.</li><li>Quay lại app này, dán mã vào ô dưới rồi bấm Xác nhận.</li></ol>
+    <input class="in" id="f-code" autocomplete="one-time-code" placeholder="Dán mã vào đây">
+    <button class="btn block" style="margin-top:12px" data-act="verifyCode">Xác nhận</button>
+    <button class="btn ghost block" data-act="login">Gửi lại / đổi email</button>`);
+  else openSheet(`${shead('Đăng nhập')}
+    <p class="sub">Không cần mật khẩu. Nhập email, em gửi link đăng nhập vào hộp thư.</p>
+    <input class="in" id="f-email" type="email" inputmode="email" autocomplete="email" placeholder="ten@gmail.com" value="${esc(loginEmail)}" style="margin-top:12px">
+    <button class="btn block" style="margin-top:12px" data-act="sendCode">Gửi email đăng nhập</button>
+    <button class="btn ghost block" style="margin-top:8px" data-act="haveCode">Đã có mã từ email? Dán vào đây</button>`);
+}
+async function membersSheet() {
+  if (!S.groupId) return toast('Đăng nhập trước nhé');
+  openSheet(`${shead('Dùng chung ví')}<p class="sub">Đang tải…</p>`);
+  let mem = [], inv = [];
+  try {
+    const r1 = await sb.from('thexinh_members').select('email,role').eq('group_id', S.groupId); mem = r1.data || [];
+    const r2 = await sb.from('thexinh_invites').select('email').eq('group_id', S.groupId); inv = r2.data || [];
+  } catch (e) {}
+  setSheet(`${shead('Dùng chung ví')}
+    <p class="sub">Người được mời sẽ thấy toàn bộ thẻ và giao dịch trong ví này.</p>
+    <div class="box"><ul class="rows">${mem.map(m => `<li class="row"><span class="dot" style="background:var(--pinkL)">${MS.svgOf(m.role === 'owner' ? 'heo' : 'meo')}</span><span class="grow t1">${esc(m.email || 'Thành viên')}</span>${m.role === 'owner' ? '<span class="pill">Chủ ví</span>' : ''}</li>`).join('')}${inv.map(m => `<li class="row"><span class="dot">✉️</span><span class="grow">${esc(m.email)}</span><span class="pill warn">Đã mời</span></li>`).join('')}</ul></div>
+    <label class="f" for="f-inv">Mời bằng email</label>
+    <div class="two"><input class="in" id="f-inv" type="email" placeholder="email@gmail.com"><button class="btn" data-act="invite">Mời</button></div>
+    <p class="mini">Họ chỉ cần mở app và đăng nhập bằng đúng email này. Hoặc gửi mã mời <b>${esc(S.invite || '')}</b>.</p>
+    <div class="btns"><button class="btn sec sm" data-act="copyInvite">Copy lời mời</button></div>
+    <div class="hr"></div><h3>Có mã mời của người khác?</h3>
+    <div class="two" style="margin-top:8px"><input class="in" id="f-gcode" placeholder="A1B2C3D4E5" style="text-transform:uppercase"><button class="btn sec" data-act="joinGroup">Vào ví</button></div>
+    <p class="mini">Vào ví khác thì dữ liệu ví hiện tại trên máy này sẽ được thay bằng ví mới.</p>`);
+}
+
+/* ================= SỰ KIỆN ================= */
+let delArmed = 0;
+const armed = msg => { if (Date.now() - delArmed < 4000) { delArmed = 0; return true; } delArmed = Date.now(); toast(msg); return false; };
+const A = {
+  close: closeSheet,
+  settings: settingsSheet,
+  addCard: () => cardForm(),
+  editCard: d => cardForm(d.id),
+  card: d => cardSheet(d.id),
+  pickM: d => { cardF.mascot = d.m; $('#mgrid').innerHTML = mpicker(d.m); },
+  saveCard: () => {
+    const g = s => $(s).value.trim();
+    const last4 = g('#c-last4'), limit = parseMoney(g('#c-limit')), stmtDay = +g('#c-stmt'), dueDay = +g('#c-due'), remind = g('#c-remind');
+    if (!g('#c-name') && !g('#c-bank')) return toast('Nhập tên thẻ hoặc ngân hàng nhé');
+    if (last4 && !/^\d{4}$/.test(last4)) return toast('Chỉ nhập đúng 4 số cuối');
+    if (!(limit > 0)) return toast('Nhập hạn mức thẻ nhé');
+    if (!(stmtDay >= 1 && stmtDay <= 31) || !(dueDay >= 1 && dueDay <= 31)) return toast('Ngày sao kê và hạn trả là số từ 1 đến 31');
+    const old = cardF.id ? cardById(cardF.id) : null;
+    const data = { name: g('#c-name'), bank: g('#c-bank'), last4, limit, stmtDay, dueDay, remind: remind === '' ? null : Math.max(0, +remind || 0), mascot: cardF.mascot, order: old ? old.order : Date.now() };
+    put(cardF.id || 'c:' + uid(), 'card', Object.assign({}, old ? S.docs[cardF.id].data : {}, data)); closeSheet(); rerender(); toast(old ? 'Đã lưu thẻ' : `Đã thêm ${data.name || data.bank}`);
+  },
+  delCard: d => {
+    const n = txs().filter(t => t.card === d.id).length;
+    if (!armed(n ? `Thẻ có ${n} giao dịch sẽ bị xoá cùng. Bấm lần nữa để xoá` : 'Bấm lần nữa để xoá thẻ')) return;
+    const c = S.docs[d.id], tx = txs().filter(t => t.card === d.id).map(t => [t.id, S.docs[t.id].data]);
+    remove(d.id); tx.forEach(([id]) => remove(id)); closeSheet(); rerender();
+    toast('Đã xoá thẻ', () => { put(d.id, 'card', c.data); tx.forEach(([id, dt]) => put(id, 'tx', dt)); rerender(); });
+  },
+  addTx: d => txForm(null, d && d.card ? { card: d.card } : null),
+  editTx: d => txForm(d.id),
+  pay: d => payForm(d.id),
+  ttype: d => { txF.type = d.t; txForm.draw(); },
+  tcard: d => { txF.card = d.id; txForm.draw(); },
+  tcat: d => { txF.cat = d.c; txForm.draw(); },
+  tinst: () => { txF.inst = $('#t-inst').checked; txForm.draw(); },
+  zeros: () => { const i = $('#t-amt'); i.value = moneyIn(String(parseMoney(i.value || '0') || '') + '000'); moneyHints(); },
+  clearAmt: () => { const i = $('#t-amt'); i.value = ''; moneyHints(); i.focus(); },
+  saveTx: () => {
+    keepTxF(); const amount = parseMoney(txF.amtStr);
+    if (!(amount > 0)) return toast('Nhập số tiền nhé');
+    if (!cardById(txF.card)) return toast('Chọn thẻ nhé');
+    const old = txF.id ? S.docs[txF.id].data : null;
+    const t = { card: txF.card, date: txF.date || today(), amount, type: txF.type, note: (txF.note || '').trim(), cat: txF.type === 'chi' ? txF.cat : '', at: old ? old.at : Date.now() };
+    if (txF.type === 'chi' && txF.inst) { const fee = parseMoney(txF.feeStr || '0'); t.inst = { months: +txF.months || 6, fee: isNaN(fee) ? 0 : fee }; }
+    put(txF.id || 't:' + uid(), 'tx', t);
+    closeSheet(); rerender(); toast(txF.id ? 'Đã lưu' : `Đã ghi ${TYPES[t.type].toLowerCase()} ${vnd(amount)}`);
+  },
+  delTx: d => { const prev = S.docs[d.id].data; remove(d.id); closeSheet(); rerender(); toast('Đã xoá giao dịch', () => { put(d.id, 'tx', prev); rerender(); }); },
+  cardTx: d => { UI.card = d.id; UI.tab = 'tx'; saveUI(); closeSheet(); render(); window.scrollTo(0, 0); },
+  month: d => { UI.month += +d.d; saveUI(); rerender(); },
+  fcard: d => { UI.card = d.id; saveUI(); rerender(); },
+  paste: pasteSheet,
+  pcard: d => { pasteCard = d.id; sheetRefresh(); },
+  pasteSave: () => {
+    const text = $('#p-text').value, r = parseLines(text);
+    if (!r.ok.length) return toast('Chưa đọc được dòng nào, xem lại mẫu nhé');
+    const res = importRows(r.ok, pasteCard); pasteSheet.text = ''; closeSheet();
+    const c = cardById(pasteCard); UI.tab = 'tx'; UI.card = pasteCard; if (r.ok[0]) UI.month = ymOf(r.ok[0].date); saveUI(); render();
+    toast(`Đã nhập ${res.n} giao dịch vào ${cardLabel(c)}${res.dup ? `, bỏ qua ${res.dup} trùng` : ''}${r.bad.length ? `, ${r.bad.length} dòng lỗi` : ''}`);
+  },
+  ics: d => {
+    const c = cardById(d.id), txt = icsFor(c), name = `nhac-tra-the-${(c.last4 || 'the')}.ics`;
+    if (isIOS) { location.href = 'data:text/calendar;charset=utf-8,' + encodeURIComponent(txt); return; }
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([txt], { type: 'text/calendar' })); a.download = name; document.body.appendChild(a); a.click(); a.remove();
+    toast('Mở file vừa tải để thêm vào Lịch');
+  },
+  saveRemind: () => { setSettings({ remind: Math.max(0, +$('#s-remind').value || 0) }); toast('Đã lưu'); rerender(); },
+  appM: d => { setSettings({ mascot: d.m }); render(); },
+  export: () => { const blob = new Blob([JSON.stringify({ app: 'thexinh', version: 1, exportedAt: new Date().toISOString(), docs: S.docs }, null, 1)], { type: 'application/json' }); const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `the-xinh-${today()}.json`; document.body.appendChild(a); a.click(); a.remove(); toast('Đã xuất file sao lưu'); },
+  login: () => loginSheet(),
+  sendCode: async () => {
+    const email = $('#f-email').value.trim(); if (!/^\S+@\S+\.\S+$/.test(email)) return toast('Email chưa đúng');
+    loginEmail = email; const btn = document.querySelector('[data-act="sendCode"]'); btn.disabled = true; btn.textContent = 'Đang gửi…';
+    const { error } = await sb.auth.signInWithOtp({ email, options: { shouldCreateUser: true, emailRedirectTo: location.origin + location.pathname } });
+    if (error) { btn.disabled = false; btn.textContent = 'Gửi email đăng nhập'; return toast(viErr(error)); }
+    loginSheet('code');
+  },
+  verifyCode: async () => {
+    const raw = $('#f-code').value.trim(); if (!raw) return;
+    let txt = raw; for (let k = 0; k < 4; k++) { try { const d = decodeURIComponent(txt); if (d === txt) break; txt = d; } catch (e) { break; } }
+    let res;
+    const m = txt.match(/[?&#]token=([^&#\s]+)/), rt = txt.match(/refresh_token=([^&#\s]+)/);
+    if (rt) res = await sb.auth.refreshSession({ refresh_token: rt[1] });
+    else if (m) { const t = (txt.match(/[?&#]type=([a-z_]+)/) || [])[1]; res = await sb.auth.verifyOtp({ token_hash: m[1], type: ['magiclink', 'signup', 'invite', 'email'].includes(t) ? t : 'email' }); }
+    else if (/^\d{6,10}$/.test(raw.replace(/\s/g, ''))) res = await sb.auth.verifyOtp({ email: loginEmail, token: raw.replace(/\s/g, ''), type: 'email' });
+    else res = await sb.auth.refreshSession({ refresh_token: raw.replace(/\s/g, '') });
+    if (res.error) return toast(/refresh|token/i.test(res.error.message || '') ? 'Mã không đúng hoặc đã dùng rồi. Gửi lại link mới nhé.' : viErr(res.error));
+    session = res.data.session || session; closeSheet(); toast('Đăng nhập thành công!'); afterLogin();
+  },
+  haveCode: () => loginSheet('code'),
+  handoff: async () => {
+    const { data } = await sb.auth.getSession(); const rt = data.session && data.session.refresh_token;
+    if (!rt) return toast('Trang này chưa đăng nhập');
+    try { sb.auth.stopAutoRefresh(); } catch (e) {}
+    try { Object.keys(localStorage).filter(k => /thexinh-auth/.test(k)).forEach(k => localStorage.removeItem(k)); } catch (e) {}
+    session = null; S.groupId = null; S.groupName = null; S.invite = null; S.lastPull = null; save(); setSync();
+    pendingTransfer = { rt }; transferSheet();
+  },
+  copyTransfer: async () => { const v = $('#f-transfer').value; try { await navigator.clipboard.writeText(v); toast('Đã copy mã, mở app Thẻ Xinh để dán nhé'); } catch (e) { const i = $('#f-transfer'); i.focus(); i.select(); toast('Giữ tay vào mã để copy'); } },
+  logout: async () => { await sb.auth.signOut(); session = null; S.groupId = null; S.groupName = null; S.invite = null; S.lastPull = null; save(); closeSheet(); render(); toast('Đã đăng xuất. Dữ liệu vẫn còn trên máy này.'); },
+  joinGroup: async () => { const code = $('#f-gcode').value.trim(); if (!code) return; if (!armed('Dữ liệu ví hiện tại trên máy sẽ được thay. Bấm lần nữa để vào ví')) return; const { data, error } = await sb.rpc('thexinh_join_group', { p_code: code }); if (error) return toast(viErr(error)); closeSheet(); useGroup(data, false); toast('Đã vào ' + data.name); },
+  copyInvite: async () => { const t = `Vào app Thẻ Xinh: ${location.origin + location.pathname}\nĐăng nhập bằng email rồi vào Cài đặt → Dùng chung → nhập mã mời: ${S.invite}`; try { await navigator.clipboard.writeText(t); toast('Đã copy lời mời'); } catch (e) { toast('Mã mời: ' + S.invite); } },
+  members: membersSheet,
+  invite: async () => { const e = $('#f-inv').value.trim().toLowerCase(); if (!/^\S+@\S+\.\S+$/.test(e)) return toast('Email chưa đúng'); const { error } = await sb.from('thexinh_invites').upsert({ group_id: S.groupId, email: e }); if (error) return toast(viErr(error)); toast('Đã mời ' + e); membersSheet(); },
+  syncNow: () => { sync(); toast('Đang đồng bộ…'); },
+  advisor: () => advisorSheet(),
+  advQ: d => { adv.q = d.q; const i = $('#a-q'); if (i) i.value = d.q; advisorSheet.update(); },
+  benefits: d => benefitSheet(d.id),
+  addBen: d => benForm(d.card),
+  editBen: d => benForm(d.card, d.id),
+  backBen: () => benefitSheet(benF.cid),
+  bkind: d => { benF.kind = d.k; benForm.redraw(); },
+  bcat: d => { const i = benF.cats.indexOf(d.c); if (i >= 0) benF.cats.splice(i, 1); else benF.cats.push(d.c); benForm.redraw(); },
+  saveBen: () => {
+    benForm.keep(); const c = cardById(benF.cid); if (!c) return;
+    const lv = parseLevel(benF.level), cap = parseMoney(benF.cap), min = parseMoney(benF.min);
+    if (['hoan', 'giam', 'diem'].includes(benF.kind) && !lv.rate && !lv.fixed) return toast('Nhập mức ưu đãi, ví dụ 10% hoặc 50k');
+    const b = { id: benF.bid || 'b' + uid(), title: (benF.title || '').trim() || BK[benF.kind].n, kind: benF.kind, kw: (benF.kw || '').trim(), cats: benF.cats.slice(), rate: lv.rate || 0, fixed: lv.fixed || 0, cap: cap > 0 ? cap : 0, min: min > 0 ? min : 0, to: benF.to || '', note: (benF.note || '').trim() };
+    const list = (c.benefits || []).filter(x => x.id !== b.id); list.push(b);
+    put(benF.cid, 'card', Object.assign({}, S.docs[benF.cid].data, { benefits: list })); benefitSheet(benF.cid); toast('Đã lưu ưu đãi');
+  },
+  delBen: () => { const c = cardById(benF.cid), prev = c.benefits || []; put(benF.cid, 'card', Object.assign({}, S.docs[benF.cid].data, { benefits: prev.filter(x => x.id !== benF.bid) })); benefitSheet(benF.cid); toast('Đã xoá ưu đãi', () => { put(benF.cid, 'card', Object.assign({}, S.docs[benF.cid].data, { benefits: prev })); benefitSheet(benF.cid); }); },
+  pasteBen: d => pasteBenSheet(d.card),
+  pasteBenSave: d => {
+    const r = parseBenLines($('#pb-text').value); if (!r.ok.length) return toast('Chưa đọc được dòng nào, xem lại mẫu nhé');
+    const c = cardById(d.card), list = $('#pb-replace').checked ? [] : (c.benefits || []).slice();
+    r.ok.forEach(b => { if (!list.some(x => norm(x.title) === norm(b.title) && x.kind === b.kind)) list.push(b); });
+    put(d.card, 'card', Object.assign({}, S.docs[d.card].data, { benefits: list })); benefitSheet(d.card);
+    toast(`Đã lưu ${r.ok.length} ưu đãi${r.bad.length ? `, ${r.bad.length} dòng chưa hiểu` : ''}`);
+  },
+  saveBenInfo: d => { const fee = parseMoney($('#b-fee').value); put(d.card, 'card', Object.assign({}, S.docs[d.card].data, { annualFee: fee > 0 ? fee : 0, perkNote: $('#b-note').value.trim() })); toast('Đã lưu'); benefitSheet(d.card); },
+};
+
+document.addEventListener('click', e => {
+  const veil = e.target.closest('[data-veil]'); if (veil && e.target === veil) return closeSheet();
+  const t = e.target.closest('[data-tab]'); if (t) { UI.tab = t.dataset.tab; saveUI(); render(); window.scrollTo(0, 0); return; }
+  const a = e.target.closest('[data-act]'); if (!a) return;
+  if (a.type === 'checkbox') { const f = A[a.dataset.act]; if (f) f(a.dataset, a); return; }
+  const f = A[a.dataset.act]; if (f) { e.preventDefault(); f(a.dataset, a); }
+});
+document.addEventListener('input', e => {
+  if (e.target.dataset && e.target.dataset.money) moneyHints();
+  if (e.target.id === 'p-text') pasteHint();
+  if (e.target.id === 'pb-text') { const h = $('#pb-hint'), r = parseBenLines(e.target.value); if (h) h.textContent = e.target.value.trim() ? `Đọc được ${r.ok.length} ưu đãi${r.bad.length ? `, ${r.bad.length} dòng chưa hiểu` : ''}.` : ''; }
+  if (e.target.id === 'a-q' || e.target.id === 'a-amt') { adv.q = $('#a-q').value; adv.amt = $('#a-amt').value; clearTimeout(window.__adv); window.__adv = setTimeout(() => advisorSheet.update && advisorSheet.update(), 200); }
+});
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && $('#layer').innerHTML) closeSheet();
+  if (e.key === 'Enter' && e.target.id === 'f-email') A.sendCode();
+  if (e.key === 'Enter' && e.target.id === 'f-code') A.verifyCode();
+});
+document.addEventListener('change', e => {
+  if (e.target.id !== 'f-import' || !e.target.files[0]) return;
+  const fr = new FileReader();
+  fr.onload = () => {
+    try {
+      const j = JSON.parse(fr.result);
+      if (j && Array.isArray(j.transactions)) { // danh sách giao dịch Claude tạo từ ảnh sao kê
+        let n = 0, dup = 0, miss = 0;
+        const cs = cards();
+        const groups = {}; j.transactions.forEach(x => { const c = cs.find(c => c.last4 && String(x.card || '').endsWith(c.last4)) || (cs.length === 1 ? cs[0] : null); if (!c) { miss++; return; } (groups[c.id] = groups[c.id] || []).push(x); });
+        Object.entries(groups).forEach(([cid, list]) => { const rows = list.map(x => { const ty = parseType(x.type); return { date: parseDate(x.date), amount: typeof x.amount === 'number' ? Math.abs(x.amount) : parseMoney(x.amount), note: x.note || '', type: ty.type, cat: parseCat(x.cat), months: +x.months || ty.months, fee: +x.fee || 0 }; }).filter(r => r.date && r.amount > 0); const r = importRows(rows, cid); n += r.n; dup += r.dup; });
+        closeSheet(); render(); return toast(`Đã nhập ${n} giao dịch${dup ? `, bỏ qua ${dup} trùng` : ''}${miss ? `, ${miss} không khớp thẻ nào` : ''}`);
+      }
+      if (!j || !j.docs) throw 0; let n = 0;
+      Object.values(j.docs).forEach(d => { if (!d || !d.id || !d.kind) return; const l = S.docs[d.id]; if (!l || new Date(d.updated_at) > new Date(l.updated_at)) { S.docs[d.id] = { id: String(d.id), kind: String(d.kind), data: d.data || {}, deleted: !!d.deleted, updated_at: d.updated_at || new Date().toISOString() }; if (!S.queue.includes(d.id)) S.queue.push(d.id); n++; } });
+      save(); scheduleSync(); closeSheet(); render(); toast(`Đã nhập ${n} mục`);
+    } catch (err) { toast('File không đúng định dạng'); }
+  };
+  fr.readAsText(e.target.files[0]); e.target.value = '';
+});
+$('#sync').addEventListener('click', settingsSheet);
+
+if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+render();
+window.__thexinh = { S, cardState, ledger, parseMoney, parseLines, stmtIdx, dueKey, stmtKey, cards, txs, put, importRows };
+})();
