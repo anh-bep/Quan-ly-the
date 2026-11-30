@@ -1,0 +1,17 @@
+{
+  "name": "Thẻ Xinh",
+  "short_name": "Thẻ Xinh",
+  "description": "Quản lý chi tiêu thẻ tín dụng: hạn mức, giao dịch, sao kê, hạn thanh toán, trả góp",
+  "lang": "vi",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#FFF5F7",
+  "theme_color": "#FFE4EC",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
