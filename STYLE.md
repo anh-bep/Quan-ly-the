@@ -5,9 +5,14 @@ Mọi lần sửa app phải đọc và theo đúng file này.
 ## Cảm giác chung
 "Khối màu đặc mũm mĩm" (đổi ngày 30/11/2026 theo ảnh mẫu công chúa gửi): **không viền đen**. Banner thẻ là khối màu đặc theo linh vật, chữ trắng, bo góc tròn to, bóng mềm. Nền app hồng sữa nhẹ, các khối thông tin màu trắng nổi bằng bóng mềm.
 
-## Font
-- **Baloo 2** (Google Fonts), độ đậm 400–800. Tiêu đề 800, chữ thường 500–600.
-- Cỡ chữ tối thiểu 15px cho chữ phụ, 17px cho chữ chính. Ô nhập 18px (iPhone không tự phóng to).
+## Font & cỡ chữ (đổi 01/12/2026 theo yêu cầu công chúa, thay cho quy tắc ≥16px)
+- **Baloo 2** (Google Fonts), độ đậm 400–800.
+- Tiêu đề (tên thẻ, tiêu đề mục, tiêu đề bảng chọn, tên giao dịch): **12–14px** (h2 14, h3 13, nhãn ô nhập 12).
+- Diễn giải, dòng phụ giao dịch, nhãn nhỏ, chữ thanh tab: **11px**. Chữ thường: 12px.
+- Tên app trên đầu trang: 16px.
+- Số tiền: "Còn dùng được" 18px, ô số liệu 15px, số tiền giao dịch 13px.
+- **Ô nhập giữ 16px**: dưới 16px iPhone sẽ tự phóng to màn hình khi bấm vào ô.
+- Khối gọn: banner thẻ bo 22px, linh vật 64px, không đặt chiều cao tối thiểu; nút cao 44px (nút nhỏ 36px) để vẫn bấm dễ bằng 1 tay.
 
 ## Màu chung (hex)
 | Tên | Mã | Dùng cho |
@@ -56,6 +61,10 @@ Thêm linh vật mới: tách nền hình thành PNG 320×320 nền trong suốt
 - Nút tìm ở đầu trang: tròn 50px, nền `#D63A6E`, icon kính lúp trắng.
 - Kết quả gợi ý: mỗi thẻ một khối màu linh vật; thẻ nên dùng có viền 3px + bóng, nhãn "Nên dùng" xanh. Cảnh báo chữ `#B3261E`.
 - Không dùng class `top` cho thứ khác ngoài thanh đầu trang (đã từng làm vỡ khối kết quả).
+
+## Logo ngân hàng
+- Danh sách trong `banks.js` (59 ngân hàng/công ty tài chính phát hành thẻ, nguồn danh bạ NAPAS/VietQR, đã cập nhật tên MBV, VCBNeo, Vikki). Logo luôn đặt trên ô nền trắng bo 8px (`.blogo`) để rõ trên mọi màu.
+- Ô chọn ngân hàng: nút trắng hiện logo + tên; bấm mở danh sách có ô tìm kiếm; cuối danh sách có "Ngân hàng khác (tự gõ tên)".
 
 ## Quy tắc riêng
 - Giao diện tiếng Việt, tiền dạng `1.500.000đ`, ngày `dd/mm/yyyy`.

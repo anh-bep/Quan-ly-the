@@ -210,3 +210,102 @@ textarea.in { min-height: 140px; line-height: 1.4; }
 .advc.best { box-shadow: 0 10px 26px rgba(58, 37, 48, .28); transform: scale(1.01); }
 .alert { border: 0; }
 .cc .ms, .advc .advh .ms, .hello.full .ms { background: rgba(255, 255, 255, .2); border-radius: 50%; padding: 4px; }
+
+/* ===== Bản 1.3: cỡ chữ gọn theo yêu cầu (tiêu đề 12–14px, diễn giải/giao dịch 11px), khối thấp hơn ===== */
+body { font-size: 12px; line-height: 1.4; }
+h2, .shead h2, .sec-h h2, .hello h2 { font-size: 14px; }
+h3 { font-size: 13px; }
+.tt h1 { font-size: 16px; }
+.sub, .mini, .hint, .row .t2, .stat .k, .pill, .day-h, .prog, .askbox .t2, .ben .t2, .advl, .cc .num, .cc .avail, .catg button, .seg button, .tabs button, .sync, .mpick, .toast { font-size: 11px; }
+.pill[style], .advh .t1 .pill { font-size: 11px !important; }
+.cc .bank { font-size: 11px; }
+.cc .nm, .row .t1, .advh .t1, .askbox, .ben, .monthbar b { font-size: 14px; }
+label.f, .chip, .btn.sm, .toast .btn { font-size: 12px; }
+.btn { font-size: 13px; min-height: 44px; padding: 8px 16px; }
+.btn.sm { min-height: 36px; padding: 4px 12px; }
+.row .amt { font-size: 13px; }
+.stat .v { font-size: 15px; }
+.cc .avail b { font-size: 18px; }
+.advv { font-size: 16px; }
+.in { font-size: 16px; min-height: 44px; padding: 8px 12px; border-radius: 14px; }
+.in.big { font-size: 26px; }
+textarea.in { min-height: 110px; font-size: 14px; }
+.top { padding: calc(8px + var(--safe-t)) 14px 8px; gap: 10px; }
+.brand { width: 40px; height: 40px; }
+.top .ask { width: 42px; height: 42px; }
+.top .ask svg.i { width: 20px; height: 20px; }
+.view { padding: 12px 12px calc(100px + var(--safe-b)); }
+.sec-h { margin: 16px 4px 8px; }
+.card { padding: 12px; margin-bottom: 12px; border-radius: 22px; }
+.hello { gap: 10px; }
+.hello .ms { width: 48px; height: 48px; }
+.stats { gap: 8px; margin-top: 8px; }
+.stat { padding: 6px 10px; border-radius: 16px; }
+.cc { min-height: 0; padding: 10px 14px 12px; margin-bottom: 12px; border-radius: 22px; }
+.cc .ms { width: 64px; height: 64px; right: 8px; top: 8px; }
+.cc .bank, .cc .nm { padding-right: 70px; }
+.cc .bank { display: flex; align-items: center; gap: 6px; }
+.cc .avail { margin-top: 6px; }
+.cc .bar, .bar { height: 8px; margin-top: 4px; }
+.cc .foot { gap: 4px; margin-top: 8px; }
+.pill { padding: 1px 8px; }
+.add-cc { padding: 12px; font-size: 13px; border-radius: 22px; }
+.askbox { padding: 8px 12px 8px 8px; margin: 10px 0 2px; border-radius: 22px; gap: 10px; }
+.askbox .ms { width: 40px; height: 40px; }
+.askbox svg.i { width: 22px; height: 22px; }
+.row { min-height: 46px; padding: 6px 2px; gap: 10px; }
+.dot { width: 34px; height: 34px; font-size: 17px; }
+.day-h { margin: 10px 4px 2px; }
+.tabs { padding: 4px 4px calc(4px + var(--safe-b)); }
+.tabs button { min-height: 46px; gap: 0; }
+.tabs svg.i { width: 22px; height: 22px; }
+.tabs .fab { width: 54px; height: 54px; margin: -22px auto 2px; }
+.tabs .fab svg.i { width: 26px; height: 26px; }
+.sheet { padding: 6px 14px calc(20px + var(--safe-b)); border-radius: 26px 26px 0 0; }
+.shead { margin-bottom: 4px; }
+.iconbtn { width: 38px; height: 38px; }
+.iconbtn svg.i { width: 20px; height: 20px; }
+label.f { margin: 10px 4px 4px; }
+.hint { margin: 3px 6px 0; min-height: 0; }
+.hint:empty { display: none; }
+.two { gap: 8px; }
+.two label.f { margin-top: 10px; }
+.chip { min-height: 36px; padding: 3px 12px 3px 4px; gap: 4px; }
+.chip.txt { padding: 3px 12px; }
+.chip .ms { width: 24px; height: 24px; }
+.seg { border-radius: 16px; padding: 4px; gap: 4px; }
+.seg button { min-height: 38px; border-radius: 12px; }
+.catg { gap: 6px; }
+.catg button { min-height: 38px; border-radius: 14px; }
+.mpick { min-height: 64px; border-radius: 16px; }
+.mpick .ms { width: 42px; height: 42px; }
+.switch { padding: 8px 12px; margin-top: 10px; border-radius: 16px; }
+.switch input { width: 22px; height: 22px; }
+.box { padding: 10px 12px; margin-top: 10px; border-radius: 18px; }
+.kv { padding: 2px 0; }
+.btns { gap: 8px; margin-top: 10px; }
+.ben { padding: 10px 12px; border-radius: 18px; margin-bottom: 8px; gap: 10px; }
+.ben .be { font-size: 20px; }
+.advc { padding: 8px 12px 10px; margin-top: 10px; border-radius: 20px; }
+.advh .ms { width: 46px; height: 46px; }
+.empty { padding: 18px 10px; }
+.empty .parade .ms { width: 44px; height: 44px; }
+.monthbar { margin-bottom: 8px; }
+.toast { bottom: calc(84px + var(--safe-b)); padding: 8px 14px; }
+/* Chọn ngân hàng */
+.blogo { display: inline-flex; align-items: center; justify-content: center; background: #fff; border-radius: 8px; height: 24px; min-width: 40px; padding: 2px 6px; flex: none; }
+.blogo img { height: 18px; width: auto; max-width: 72px; display: block; object-fit: contain; }
+.bini { font-size: 11px; color: var(--ink2); }
+.bankbtn { width: 100%; display: flex; align-items: center; gap: 10px; text-align: left; background: #fff; border: 2px solid var(--soft); border-radius: 14px; min-height: 44px; padding: 6px 12px; font-size: 14px; font-weight: 600; }
+.bankbtn .blogo { height: 30px; min-width: 64px; background: #fff; }
+.bankbtn .blogo img { height: 24px; max-width: 96px; }
+.bankbtn .grow { flex: 1; min-width: 0; }
+.bankbtn .chev { font-size: 12px; color: var(--btnD); font-weight: 700; }
+.bankpanel { background: #fff; border-radius: 16px; box-shadow: var(--pop); padding: 8px; margin-top: 8px; }
+.banklist { max-height: 300px; overflow-y: auto; -webkit-overflow-scrolling: touch; margin-top: 6px; }
+.bankrow { width: 100%; display: flex; align-items: center; gap: 12px; text-align: left; background: transparent; border: 0; border-bottom: 1px solid #F5E6EB; padding: 6px 4px; min-height: 44px; font-size: 13px; font-weight: 600; }
+.bankrow .blogo { height: 30px; width: 84px; }
+.bankrow .blogo img { height: 24px; max-width: 76px; }
+.bankrow.on { background: var(--pinkL); border-radius: 10px; }
+.cc .blogo { height: 20px; min-width: 32px; padding: 2px 5px; border-radius: 6px; }
+.cc .blogo img { height: 14px; max-width: 56px; }
