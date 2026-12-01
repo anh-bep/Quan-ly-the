@@ -322,3 +322,14 @@ label.f { margin: 10px 4px 4px; }
 .tabs .fab svg.i { width: 24px; height: 24px; }
 .view { padding-bottom: calc(80px + var(--safe-b)); }
 .toast { bottom: calc(70px + var(--safe-b)); }
+/* 1.4.1: sửa lỗi iPhone */
+/* Ô nhập nhỏ hơn 16px làm iPhone tự phóng to màn hình → mọi ô nhập, kể cả ô dán văn bản, giữ 16px */
+textarea.in, select.in { font-size: 16px; }
+.sheet, .view { overflow-x: hidden; }
+.box, .sub, .mini, .hint { overflow-wrap: anywhere; }
+/* Ô ngày trên iPhone có chiều rộng/cao riêng → ép về đúng khung để thẳng hàng với ô bên cạnh */
+.two { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.two > div { min-width: 0; }
+input[type="date"].in { -webkit-appearance: none; appearance: none; display: block; width: 100%; min-width: 0; max-width: 100%; height: 44px; line-height: 26px; text-align: left; background: #fff; }
+input[type="date"].in::-webkit-date-and-time-value { text-align: left; margin: 0; }
+input[type="date"].in::-webkit-datetime-edit { padding: 0; }
