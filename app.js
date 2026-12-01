@@ -42,8 +42,9 @@ const moneyIn = v => (v ? String(v).replace(/\B(?=(\d{3})+(?!\d))/g, '.') : '');
 let S = load();
 function load() {
   try { const s = JSON.parse(localStorage.getItem(LS)); if (s && s.docs) return Object.assign({ queue: [], lastPull: null, groupId: null, groupName: null, invite: null }, s); } catch (e) {}
-  return { docs: {}, queue: [], lastPull: null, groupId: null, groupName: null, invite: null };
+  return blankState();
 }
+function blankState() { return { docs: {}, queue: [], lastPull: null, groupId: null, groupName: null, invite: null, owner: null }; }
 function save() { try { localStorage.setItem(LS, JSON.stringify(S)); } catch (e) {} }
 function put(id, kind, data, deleted = false) {
   S.docs[id] = { id, kind, data, deleted, updated_at: new Date().toISOString() };
@@ -129,6 +130,60 @@ const cycleRange = (c, ym) => { const prev = pkey(stmtKey(c, ym - 1)); prev.setD
 let sb = null, session = null, syncing = false, syncTimer = null, syncErr = '';
 try { if (window.supabase && CFG.supabaseUrl && CFG.supabaseKey) sb = window.supabase.createClient(CFG.supabaseUrl, CFG.supabaseKey, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: false, storageKey: 'thexinh-auth' } }); } catch (e) { sb = null; }
 
+/* ================= KHOÁ DỮ LIỆU BẰNG MẬT MÃ (tuỳ chọn) =================
+   Dữ liệu được mã hoá AES-256-GCM ngay trên máy trước khi gửi lên Supabase. Khoá sinh từ mật mã của ví (PBKDF2-SHA256).
+   Supabase chỉ giữ: doc 'crypto:meta' (muối + chuỗi kiểm tra, không chứa mật mã) và các bản đã mã hoá. Quên mật mã = không mở được. */
+const META_ID = 'crypto:meta';
+let CRYPT = { key: null, meta: null, locked: false, checked: false };
+const TE = new TextEncoder(), TD = new TextDecoder();
+const b64 = u8 => { let s = ''; const a = new Uint8Array(u8); for (let i = 0; i < a.length; i += 0x8000) s += String.fromCharCode.apply(null, a.subarray(i, i + 0x8000)); return btoa(s); };
+const unb64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+async function deriveKey(pass, salt, iter) {
+  const base = await crypto.subtle.importKey('raw', TE.encode(pass), 'PBKDF2', false, ['deriveKey']);
+  return crypto.subtle.deriveKey({ name: 'PBKDF2', salt: unb64(salt), iterations: iter, hash: 'SHA-256' }, base, { name: 'AES-GCM', length: 256 }, true, ['encrypt', 'decrypt']);
+}
+async function encObj(key, obj) { const iv = crypto.getRandomValues(new Uint8Array(12)); const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, TE.encode(JSON.stringify(obj))); return { enc: 1, iv: b64(iv), ct: b64(ct) }; }
+async function decObj(key, o) { const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(o.iv) }, key, unb64(o.ct)); return JSON.parse(TD.decode(pt)); }
+const keyLS = () => 'thexinh_key_' + S.groupId;
+async function keyOk(key, meta) { try { return (await decObj(key, meta.check)) === 'thexinh-ok'; } catch (e) { return false; } }
+async function loadSavedKey(meta) {
+  try { const raw = localStorage.getItem(keyLS()); if (!raw) return null; const k = await crypto.subtle.importKey('raw', unb64(raw), 'AES-GCM', true, ['encrypt', 'decrypt']); return (await keyOk(k, meta)) ? k : null; } catch (e) { return null; }
+}
+async function saveKey(key) { try { localStorage.setItem(keyLS(), b64(await crypto.subtle.exportKey('raw', key))); } catch (e) {} }
+function forgetKeys() { try { Object.keys(localStorage).filter(k => k.startsWith('thexinh_key_')).forEach(k => localStorage.removeItem(k)); } catch (e) {} CRYPT = { key: null, meta: null, locked: false, checked: false }; }
+/* Hỏi Supabase ví này có bật khoá không; nếu có mà máy chưa có khoá → khoá ví lại, chờ nhập mật mã */
+async function checkCrypto() {
+  const { data, error } = await sb.from('thexinh_docs').select('data,deleted').eq('group_id', S.groupId).eq('id', META_ID).maybeSingle();
+  if (error) throw error;
+  CRYPT.checked = true;
+  if (!data || data.deleted || !data.data || !data.data.check) { CRYPT.meta = null; CRYPT.locked = false; return true; }
+  CRYPT.meta = data.data;
+  if (CRYPT.key && await keyOk(CRYPT.key, CRYPT.meta)) { CRYPT.locked = false; return true; }
+  CRYPT.key = await loadSavedKey(CRYPT.meta);
+  CRYPT.locked = !CRYPT.key; return !CRYPT.locked;
+}
+function unlockSheet() {
+  openSheet(`${shead('🔒 Ví đang khoá')}
+    <p class="sub">Ví <b>${esc(S.groupName || '')}</b> đã bật khoá bằng mật mã. Nhập mật mã của ví để mở trên máy này.</p>
+    <input class="in" id="f-pass" type="password" autocomplete="current-password" placeholder="Mật mã của ví" style="margin-top:10px">
+    <label class="switch"><span>Nhớ mật mã trên máy này</span><input type="checkbox" id="f-remember" checked></label>
+    <button class="btn block" style="margin-top:12px" data-act="unlock">Mở ví</button>
+    <p class="mini">Quên mật mã thì không ai mở lại được, kể cả người làm app. Dữ liệu chỉ còn trong file sao lưu JSON nếu đã xuất trước đó.</p>`);
+  setTimeout(() => { const i = $('#f-pass'); if (i) i.focus(); }, 250);
+}
+function cryptoSheet() {
+  const on = !!CRYPT.meta;
+  openSheet(`${shead('🔒 Khoá dữ liệu bằng mật mã')}
+    ${on ? `<p class="sub">Ví này <b>đang được khoá</b>. Dữ liệu trên Supabase là chuỗi mã hoá, người quản trị Supabase không đọc được.</p>
+      <button class="btn danger block" style="margin-top:12px" data-act="cryptoOff">Tắt khoá (dữ liệu lên mạng ở dạng thường)</button>`
+    : `<p class="sub">Bật khoá thì thẻ, giao dịch, ưu đãi được mã hoá ngay trên điện thoại trước khi gửi lên mạng. Người quản trị Supabase chỉ thấy chuỗi ký tự lộn xộn.</p>
+      <div class="box" style="background:var(--badL);color:var(--bad)"><b>⚠️ Quên mật mã là mất dữ liệu</b><p style="margin-top:4px">Không ai khôi phục được, kể cả người làm app. Nên xuất file sao lưu JSON trước và ghi mật mã ở nơi an toàn. Ai dùng chung ví cũng phải biết mật mã này.</p></div>
+      <label class="f" for="f-np1">Mật mã mới (ít nhất 8 ký tự)</label><input class="in" id="f-np1" type="password" autocomplete="new-password">
+      <label class="f" for="f-np2">Nhập lại mật mã</label><input class="in" id="f-np2" type="password" autocomplete="new-password">
+      <label class="switch"><span>Tôi hiểu quên mật mã là mất dữ liệu</span><input type="checkbox" id="f-agree"></label>
+      <button class="btn block" style="margin-top:12px" data-act="cryptoOn">Bật khoá</button>`}`);
+}
+
 function setSync() {
   const el = $('#sync'); if (!el) return;
   let t = '', c = '';
@@ -136,6 +191,7 @@ function setSync() {
   if (!sb) t = 'Lưu trên máy';
   else if (!session) t = 'Chưa đăng nhập';
   else if (!S.groupId) t = 'Đang chuẩn bị…';
+  else if (CRYPT.locked) { t = 'Ví đang khoá 🔒'; c = 'wait'; }
   else if (!navigator.onLine) { t = n ? `Chờ mạng (${n})` : 'Ngoại tuyến'; c = 'wait'; }
   else if (syncing) t = 'Đang đồng bộ…';
   else if (syncErr) { t = 'Lỗi đồng bộ'; c = 'wait'; }
@@ -148,9 +204,12 @@ async function sync() {
   if (!sb || !session || !S.groupId || syncing || !navigator.onLine) return setSync();
   syncing = true; syncErr = ''; setSync();
   try {
+    if (!(await checkCrypto())) { syncing = false; setSync(); if (!$('#f-pass')) unlockSheet(); return; }
+    const K = CRYPT.meta ? CRYPT.key : null;
     while (S.queue.length) {
       const ids = S.queue.slice(0, 200), snap = {};
-      const rows = ids.map(id => S.docs[id]).filter(Boolean).map(d => { snap[d.id] = d.updated_at; return { group_id: S.groupId, id: d.id, kind: d.kind, data: d.data, deleted: !!d.deleted }; });
+      const rows = [];
+      for (const d of ids.map(id => S.docs[id]).filter(Boolean)) { if (d.id === META_ID) continue; snap[d.id] = d.updated_at; rows.push({ group_id: S.groupId, id: d.id, kind: d.kind, data: K ? await encObj(K, d.data) : d.data, deleted: !!d.deleted }); }
       if (rows.length) { const { error } = await sb.from('thexinh_docs').upsert(rows, { onConflict: 'group_id,id' }); if (error) throw error; }
       S.queue = S.queue.filter(id => !ids.includes(id) || (S.docs[id] && S.docs[id].updated_at !== snap[id]));
       save(); if (ids.every(id => S.queue.includes(id))) break;
@@ -161,6 +220,8 @@ async function sync() {
       if (S.lastPull) q = q.gt('updated_at', new Date(new Date(S.lastPull).getTime() - 10000).toISOString());
       const { data, error } = await q; if (error) throw error;
       for (const r of data) {
+        if (r.id === META_ID) { if (!S.lastPull || new Date(r.updated_at) > new Date(S.lastPull)) S.lastPull = r.updated_at; continue; }
+        if (r.data && r.data.enc && r.data.ct) { if (!CRYPT.key) throw new Error('Ví đang khoá, cần mật mã'); r.data = await decObj(CRYPT.key, r.data); }
         if (!S.queue.includes(r.id)) { const l = S.docs[r.id]; if (!l || JSON.stringify(l.data) !== JSON.stringify(r.data) || l.deleted !== r.deleted) changed = true; S.docs[r.id] = { id: r.id, kind: r.kind, data: r.data, deleted: r.deleted, updated_at: r.updated_at }; }
         if (!S.lastPull || new Date(r.updated_at) > new Date(S.lastPull)) S.lastPull = r.updated_at;
       }
@@ -172,6 +233,9 @@ async function sync() {
 }
 async function afterLogin() {
   try {
+    const me = session.user.id;
+    if (S.owner && S.owner !== me) { forgetKeys(); S = blankState(); save(); render(); } // máy này đang giữ dữ liệu của tài khoản khác → không đưa sang tài khoản mới
+    S.owner = me; save();
     await sb.rpc('thexinh_accept_invites');
     const { data, error } = await sb.from('thexinh_members').select('group_id, thexinh_groups(id,name,invite_code)').eq('user_id', session.user.id);
     if (error) throw error;
@@ -188,6 +252,7 @@ async function afterLogin() {
 function useGroup(g, keepLocal) {
   if (!keepLocal) { S.docs = {}; S.queue = []; }
   else S.queue = Object.keys(S.docs);
+  CRYPT = { key: null, meta: null, locked: false, checked: false };
   S.groupId = g.id; S.groupName = g.name; S.invite = g.invite_code; S.lastPull = null;
   save(); render(); sync();
 }
@@ -742,6 +807,8 @@ function settingsSheet() {
         ${!isStandalone ? `<button class="btn soft block" style="margin-top:10px" data-act="handoff">Chuyển đăng nhập sang app Thẻ Xinh</button>` : ''}
         ${syncErr ? `<p class="mini" style="color:var(--bad)">Lỗi gần nhất: ${esc(syncErr)}</p>` : ''}`}
     </div>
+    ${session && S.groupId ? `<div class="box"><h3>🔒 Khoá dữ liệu bằng mật mã</h3><p class="sub" style="margin:4px 0 8px">${CRYPT.locked ? 'Ví đang khoá, cần nhập mật mã.' : CRYPT.meta ? 'Đang bật: dữ liệu trên mạng đã được mã hoá.' : CRYPT.checked ? 'Đang tắt: người quản trị Supabase đọc được dữ liệu.' : 'Đang kiểm tra…'}</p>
+      <button class="btn sec block" data-act="${CRYPT.locked ? 'unlockOpen' : 'cryptoOpen'}">${CRYPT.locked ? 'Nhập mật mã' : CRYPT.meta ? 'Quản lý khoá' : 'Bật khoá'}</button></div>` : ''}
     <div class="box"><h3>Nhắc hạn</h3><label class="f" for="s-remind" style="margin-top:6px">Mặc định nhắc trước (ngày)</label>
       <div class="two"><input class="in" id="s-remind" type="number" inputmode="numeric" min="0" max="20" value="${esc(st.remind)}"><button class="btn sec" data-act="saveRemind">Lưu</button></div>
       <p class="mini">Thẻ sắp đến hạn hiện cảnh báo trên Tổng quan. Muốn điện thoại tự báo: mở thẻ → “Nhắc hạn trên lịch điện thoại”.</p></div>
@@ -906,12 +973,52 @@ const A = {
     pendingTransfer = { rt }; transferSheet();
   },
   copyTransfer: async () => { const v = $('#f-transfer').value; try { await navigator.clipboard.writeText(v); toast('Đã copy mã, mở app Thẻ Xinh để dán nhé'); } catch (e) { const i = $('#f-transfer'); i.focus(); i.select(); toast('Giữ tay vào mã để copy'); } },
-  logout: async () => { await sb.auth.signOut(); session = null; S.groupId = null; S.groupName = null; S.invite = null; S.lastPull = null; save(); closeSheet(); render(); toast('Đã đăng xuất. Dữ liệu vẫn còn trên máy này.'); },
+  logout: async () => {
+    if (S.queue.length) { await sync(); if (S.queue.length && !armed(`Còn ${S.queue.length} thay đổi chưa lên mạng, đăng xuất sẽ mất. Bấm lần nữa để vẫn đăng xuất`)) return; }
+    await sb.auth.signOut(); session = null; forgetKeys(); S = blankState(); save(); closeSheet(); render();
+    toast('Đã đăng xuất và xoá dữ liệu trên máy này. Đăng nhập lại là có lại từ mạng.');
+  },
   joinGroup: async () => { const code = $('#f-gcode').value.trim(); if (!code) return; if (!armed('Dữ liệu ví hiện tại trên máy sẽ được thay. Bấm lần nữa để vào ví')) return; const { data, error } = await sb.rpc('thexinh_join_group', { p_code: code }); if (error) return toast(viErr(error)); closeSheet(); useGroup(data, false); toast('Đã vào ' + data.name); },
   copyInvite: async () => { const t = `Vào app Thẻ Xinh: ${location.origin + location.pathname}\nĐăng nhập bằng email rồi vào Cài đặt → Dùng chung → nhập mã mời: ${S.invite}`; try { await navigator.clipboard.writeText(t); toast('Đã copy lời mời'); } catch (e) { toast('Mã mời: ' + S.invite); } },
   members: membersSheet,
   invite: async () => { const e = $('#f-inv').value.trim().toLowerCase(); if (!/^\S+@\S+\.\S+$/.test(e)) return toast('Email chưa đúng'); const { error } = await sb.from('thexinh_invites').upsert({ group_id: S.groupId, email: e }); if (error) return toast(viErr(error)); toast('Đã mời ' + e); membersSheet(); },
   syncNow: () => { sync(); toast('Đang đồng bộ…'); },
+  unlockOpen: () => unlockSheet(),
+  cryptoOpen: () => cryptoSheet(),
+  unlock: async () => {
+    const pass = $('#f-pass').value; if (!pass || !CRYPT.meta) return;
+    const btn = document.querySelector('[data-act="unlock"]'); btn.disabled = true; btn.textContent = 'Đang mở…';
+    const k = await deriveKey(pass, CRYPT.meta.salt, CRYPT.meta.iter);
+    if (!(await keyOk(k, CRYPT.meta))) { btn.disabled = false; btn.textContent = 'Mở ví'; return toast('Mật mã chưa đúng'); }
+    CRYPT.key = k; CRYPT.locked = false; if ($('#f-remember').checked) await saveKey(k);
+    S.lastPull = null; save(); closeSheet(); toast('Đã mở ví 🔓'); sync();
+  },
+  cryptoOn: async () => {
+    const p1 = $('#f-np1').value, p2 = $('#f-np2').value;
+    if (p1.length < 8) return toast('Mật mã cần ít nhất 8 ký tự');
+    if (p1 !== p2) return toast('Hai lần nhập chưa giống nhau');
+    if (!$('#f-agree').checked) return toast('Tick ô "Tôi hiểu…" trước nhé');
+    if (!navigator.onLine) return toast('Cần có mạng để bật khoá');
+    const btn = document.querySelector('[data-act="cryptoOn"]'); btn.disabled = true; btn.textContent = 'Đang khoá dữ liệu…';
+    try {
+      await sync(); if (CRYPT.meta) { closeSheet(); return toast('Ví này đã được khoá rồi'); }
+      const salt = b64(crypto.getRandomValues(new Uint8Array(16))), iter = 250000, k = await deriveKey(p1, salt, iter);
+      const meta = { v: 1, salt, iter, check: await encObj(k, 'thexinh-ok') };
+      const { error } = await sb.from('thexinh_docs').upsert({ group_id: S.groupId, id: META_ID, kind: 'crypto', data: meta, deleted: false }, { onConflict: 'group_id,id' }); if (error) throw error;
+      CRYPT.key = k; CRYPT.meta = meta; CRYPT.locked = false; await saveKey(k);
+      S.queue = Object.keys(S.docs); save(); await sync();
+      closeSheet(); toast('Đã bật khoá 🔒 Dữ liệu trên mạng đã được mã hoá');
+    } catch (e) { btn.disabled = false; btn.textContent = 'Bật khoá'; toast('Chưa bật được: ' + viErr(e)); }
+  },
+  cryptoOff: async () => {
+    if (!armed('Tắt khoá thì dữ liệu lên mạng ở dạng đọc được. Bấm lần nữa để tắt')) return;
+    try {
+      if (CRYPT.locked) return toast('Mở ví bằng mật mã trước đã');
+      const { error } = await sb.from('thexinh_docs').upsert({ group_id: S.groupId, id: META_ID, kind: 'crypto', data: {}, deleted: true }, { onConflict: 'group_id,id' }); if (error) throw error;
+      CRYPT.meta = null; S.queue = Object.keys(S.docs); save(); await sync(); try { localStorage.removeItem(keyLS()); } catch (e) {}
+      closeSheet(); toast('Đã tắt khoá');
+    } catch (e) { toast('Chưa tắt được: ' + viErr(e)); }
+  },
   advisor: () => advisorSheet(),
   advQ: d => { adv.q = d.q; const i = $('#a-q'); if (i) i.value = d.q; advisorSheet.update(); },
   benefits: d => benefitSheet(d.id),
@@ -958,6 +1065,7 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Escape' && $('#layer').innerHTML) closeSheet();
   if (e.key === 'Enter' && e.target.id === 'f-email') A.sendCode();
   if (e.key === 'Enter' && e.target.id === 'f-code') A.verifyCode();
+  if (e.key === 'Enter' && e.target.id === 'f-pass') A.unlock();
 });
 document.addEventListener('change', e => {
   if (e.target.id === 'ocr-file') { ocrRun(e.target.files); e.target.value = ''; return; }
@@ -985,5 +1093,5 @@ $('#sync').addEventListener('click', settingsSheet);
 
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 render();
-window.__thexinh = { S, cardState, ledger, parseMoney, parseLines, stmtIdx, dueKey, stmtKey, cards, txs, put, importRows };
+window.__thexinh = { get S() { return S; }, get CRYPT() { return CRYPT; }, sync, cardState, ledger, parseMoney, parseLines, stmtIdx, dueKey, stmtKey, cards, txs, put, importRows };
 })();

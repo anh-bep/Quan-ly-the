@@ -45,6 +45,10 @@ Hoàn tiền online | shopee, lazada | hoàn | 10% | 300k | kỳ 4tr | 31/12/202
 ```
 - Nút kính lúp ở góc trên (hoặc ô "Sắp mua gì?"): gõ "mua đồ Shopee", nhập số tiền → app xếp hạng thẻ theo tiền ưu đãi ước tính (đã trừ phần ưu đãi đã dùng trong kỳ), số ngày miễn lãi, hạn mức còn lại.
 
+## Bảo mật
+- App chỉ lưu 4 số cuối thẻ. Mỗi tài khoản email có ví riêng (Row Level Security). Đăng xuất là xoá dữ liệu trên máy.
+- **Khoá dữ liệu bằng mật mã** (Cài đặt → 🔒): dữ liệu được mã hoá AES-256 trên điện thoại trước khi lên Supabase; người quản trị Supabase chỉ thấy chuỗi mã hoá. Quên mật mã là không mở lại được. Ví dùng chung thì mọi người dùng chung 1 mật mã.
+
 ## Cách app tính
 - Giao dịch từ sau ngày sao kê kỳ trước đến hết ngày sao kê thuộc về kỳ đó.
 - Cần trả = dư nợ cuối kỳ sao kê gần nhất − tiền đã trả/hoàn sau ngày sao kê.
