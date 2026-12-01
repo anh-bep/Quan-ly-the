@@ -33,6 +33,7 @@ function parseMoney(s) {
   m = t.match(/^(\d+(?:[.,]\d+)?)(k|nghìn|ngàn|ngan|nghin)$/);
   if (m) return Math.round(parseFloat(m[1].replace(',', '.')) * 1000);
   if (!/^[\d.,]+$/.test(t)) return NaN;
+  if (/^\d{1,3}([.,]\d{3})+[.,]\d{1,2}$/.test(t) || /^\d{4,}[.,]\d{1,2}$/.test(t)) t = t.replace(/[.,]\d{1,2}$/, ''); // bỏ phần lẻ ",00" / ".00"
   return parseInt(t.replace(/[.,]/g, ''), 10);
 }
 const vndS = n => { const a = Math.abs(+n || 0); if (a >= 1e9) return (Math.round(a / 1e8) / 10).toString().replace('.', ',') + ' tỷ'; if (a >= 1e6) return (Math.round(a / 1e5) / 10).toString().replace('.', ',') + 'tr'; return vnd(a); };
@@ -91,13 +92,17 @@ function instParts(c, t) {
   const n = Math.max(1, +t.inst.months || 1), a = +t.amount || 0, fee = +t.inst.fee || 0, p = Math.floor(a / n), k0 = stmtIdx(c, t.date);
   return Array.from({ length: n }, (_, i) => { const pr = i === n - 1 ? a - p * (n - 1) : p; return { stmt: k0 + i, date: stmtKey(c, k0 + i), principal: pr, amt: pr + fee }; });
 }
+/* Sao kê ngân hàng do người dùng nhập: lấy bản có ngày chốt mới nhất làm "mốc".
+   Dư nợ cuối kỳ của sao kê đã gồm mọi giao dịch đến ngày chốt, nên giao dịch trước mốc không cộng lại nữa. */
+const stmtsOf = cid => docsOf('stmt').map(d => Object.assign({ id: d.id }, d.data)).filter(x => x.card === cid && x.closeDate).sort((a, b) => b.closeDate.localeCompare(a.closeDate));
 function ledger(c, all) {
-  const out = [];
+  const out = [], A = stmtsOf(c.id)[0];
   (all || txs()).filter(t => t.card === c.id).forEach(t => {
     const a = +t.amount || 0;
-    if (t.type === 'chi' && t.inst && +t.inst.months > 1) instParts(c, t).forEach(p => out.push(Object.assign({ tx: t, inst: true }, p)));
-    else out.push({ tx: t, date: t.date, stmt: stmtIdx(c, t.date), amt: t.type === 'tt' || t.type === 'hoan' ? -a : a });
+    if (t.type === 'chi' && t.inst && +t.inst.months > 1) instParts(c, t).forEach(p => { if (!A || p.date > A.closeDate) out.push(Object.assign({ tx: t, inst: true }, p)); });
+    else if (!A || t.date > A.closeDate) out.push({ tx: t, date: t.date, stmt: stmtIdx(c, t.date), amt: t.type === 'tt' || t.type === 'hoan' ? -a : a });
   });
+  if (A) out.push({ tx: null, anchor: A, date: A.closeDate, stmt: stmtIdx(c, A.closeDate), amt: +A.balance || 0 });
   return out;
 }
 function cardState(c, all) {
@@ -111,7 +116,10 @@ function cardState(c, all) {
   });
   (all || txs()).forEach(t => { if (t.card === c.id && (t.type === 'chi' || t.type === 'phi') && stmtIdx(c, t.date) === cur) cycleSpend += +t.amount || 0; });
   const used = posted + locked, avail = lim - used;
-  const remain = Math.max(0, B - credAfter), due = dueKey(c, K), left = diffDays(T, due);
+  const A = stmtsOf(c.id)[0], useA = A && stmtIdx(c, A.closeDate) === K;
+  if (A && A.closeDate < T) hasClosed = true;
+  const remain = Math.max(0, B - credAfter), due = useA && A.dueDate ? A.dueDate : dueKey(c, K), left = diffDays(T, due);
+  const minDue = useA && +A.minDue ? +A.minDue : 0, minLeft = Math.max(0, minDue - credAfter);
   const remindDays = c.remind != null && c.remind !== '' ? +c.remind : settings().remind;
   let level = 'none', text = 'Chưa có sao kê';
   if (hasClosed && B > 0) {
@@ -121,7 +129,7 @@ function cardState(c, all) {
     else { level = left <= remindDays ? 'warn' : 'info'; text = `Còn ${left} ngày đến hạn ${fmtS(due)}`; }
   } else if (hasClosed) { level = 'ok'; text = 'Kỳ trước không có dư nợ'; }
   const short = level === 'ok' && remain <= 0 && B > 0 ? 'Đã trả đủ ✓' : level === 'bad' ? (left === 0 ? 'Hạn hôm nay' : `Quá hạn ${-left} ngày`) : (level === 'warn' || level === 'info') ? `Còn ${left} ngày · hạn ${fmtS(due)}` : text;
-  return { short, posted, locked, used, avail, lim, K, cur, B, credAfter, remain, due, left, level, text, cycleSpend,
+  return { short, posted, locked, used, avail, lim, K, cur, B, credAfter, remain, due, left, level, text, cycleSpend, A, useA, minDue, minLeft, stmtDate: useA ? A.closeDate : stmtKey(c, K),
     nextStmt: stmtKey(c, cur), nextDue: dueKey(c, cur), L };
 }
 const cycleRange = (c, ym) => { const prev = pkey(stmtKey(c, ym - 1)); prev.setDate(prev.getDate() + 1); return [dkey(prev), stmtKey(c, ym)]; };
@@ -352,7 +360,7 @@ function renderHome() {
   <button type="button" class="askbox" data-act="advisor"><span class="ms">${MS.svgOf('meo')}</span><span class="grow"><b>Sắp mua gì?</b><br><span class="t2">Em chọn giúp thẻ quẹt lợi nhất</span></span>${ico('i-search')}</button>
   ${dueList.length ? `<div class="sec-h"><h2>Cần thanh toán</h2></div><div class="card" style="padding:6px 14px"><ul class="rows">${dueList.map(([c, x]) => `
     <li class="row tap" data-act="pay" data-id="${esc(c.id)}"><span class="dot" style="background:${M(c.mascot).bg}">${MS.svgOf(c.mascot)}</span>
-    <div class="grow"><div class="t1">${esc(cardLabel(c))}</div><div class="t2">Hạn ${fmt(x.due)}</div></div>
+    <div class="grow"><div class="t1">${esc(cardLabel(c))}</div><div class="t2">Hạn ${fmt(x.due)}${x.minLeft ? ` · tối thiểu ${vndS(x.minLeft)}` : ''}</div></div>
     <div><div class="amt">${vnd(x.remain)}</div><span class="pill ${pillCls(x.level)}" style="font-size:14px">${x.left < 0 ? 'Quá hạn' : x.left === 0 ? 'Hôm nay' : 'Còn ' + x.left + ' ngày'}</span></div></li>`).join('')}</ul></div>` : ''}
   <div class="sec-h"><h2>Thẻ của công chúa</h2></div>
   ${sts.map(([c, x]) => ccHTML(c, x)).join('')}
@@ -366,17 +374,20 @@ function cardSheet(id) {
     const st = cardState(c), m = M(c.mascot), [cf, ct] = cycleRange(c, st.cur);
     const recent = txs().filter(t => t.card === id).sort((a, b) => b.date.localeCompare(a.date) || (b.at || 0) - (a.at || 0)).slice(0, 6);
     const plans = st.L.filter(p => p.inst).reduce((o, p) => { (o[p.tx.id] = o[p.tx.id] || []).push(p); return o; }, {});
-    const past = [st.K, st.K - 1, st.K - 2].map(k => ({ k, bal: st.L.filter(p => p.stmt <= k).reduce((s, p) => s + p.amt, 0) }));
+    const past = [st.K, st.K - 1, st.K - 2].filter(k => !st.A || k >= stmtIdx(c, st.A.closeDate)).map(k => ({ k, bal: st.L.filter(p => p.stmt <= k).reduce((s, p) => s + p.amt, 0) }));
     return `${shead(esc(c.name || c.bank || 'Thẻ'))}
       ${ccHTML(c, st).replace('data-act="card"', 'data-act="editCard"')}
       <button class="btn soft block" style="margin-bottom:14px" data-act="benefits" data-id="${esc(id)}">🎁 Ưu đãi của thẻ (${(c.benefits || []).filter(benValid).length})</button>
       <div class="stats" style="margin-top:0"><div class="stat"><div class="k">Dư nợ đã ghi</div><div class="v">${vnd(st.posted)}</div></div><div class="stat"><div class="k">Trả góp còn giữ</div><div class="v">${vnd(st.locked)}</div></div></div>
-      <div class="box"><h3>Kỳ sao kê ${fmt(stmtKey(c, st.K))}</h3>
-        ${st.B > 0 ? `<div class="kv"><span>Số tiền sao kê</span><b>${vnd(st.B)}</b></div><div class="kv"><span>Đã trả / hoàn sau sao kê</span><b>${vnd(st.credAfter)}</b></div>
+      <div class="box"><h3>Kỳ sao kê ${fmt(st.stmtDate)}</h3>
+        ${st.useA ? `<p class="mini" style="margin:2px 0 6px">📄 Theo sao kê ngân hàng đã nhập</p>` : ''}
+        ${st.B > 0 ? `<div class="kv"><span>Số tiền sao kê</span><b>${vnd(st.B)}</b></div>${st.minDue ? `<div class="kv"><span>Thanh toán tối thiểu</span><b>${vnd(st.minDue)}${st.minLeft < st.minDue ? ` (còn ${vnd(st.minLeft)})` : ''}</b></div>` : ''}<div class="kv"><span>Đã trả / hoàn sau sao kê</span><b>${vnd(st.credAfter)}</b></div>
         <div class="kv"><span>Còn phải trả</span><b style="color:${st.remain > 0 ? 'var(--bad)' : 'var(--ok)'}">${vnd(st.remain)}</b></div><div class="kv"><span>Hạn thanh toán</span><b>${fmt(st.due)}</b></div>
         <div style="margin-top:6px"><span class="pill ${pillCls(st.level)}">${esc(st.text)}</span></div>
         ${st.remain > 0 ? `<button class="btn block" style="margin-top:12px" data-act="pay" data-id="${esc(id)}">Ghi đã thanh toán</button>` : ''}`
         : `<p class="sub" style="margin-top:4px">${st.B < 0 ? `Thẻ đang dư ${vnd(-st.B)} (trả thừa / hoàn tiền).` : 'Kỳ này không có dư nợ cần trả.'}</p>`}
+        <button class="btn sec sm block" style="margin-top:10px" data-act="stmtNew" data-id="${esc(id)}">📄 Nhập sao kê từ ngân hàng</button>
+        ${stmtsOf(id).length ? `<div style="margin-top:8px">${stmtsOf(id).slice(0, 6).map(x => `<div class="kv tapline" data-act="stmtEdit" data-id="${esc(x.id)}"><span>Sao kê ${fmt(x.closeDate)} · hạn ${fmt(x.dueDate)}</span><b>${vnd(x.balance)} ✏️</b></div>`).join('')}</div>` : ''}
       </div>
       <div class="box"><h3>Kỳ hiện tại</h3>
         <div class="kv"><span>Từ ${fmt(cf)} đến ${fmt(ct)}</span></div>
@@ -513,7 +524,27 @@ function keepTxF() {
 function moneyHints() { document.querySelectorAll('[data-money]').forEach(i => { const h = document.getElementById(i.dataset.money); if (!h) return; const v = parseMoney(i.value); h.textContent = i.value.trim() ? (isNaN(v) ? 'Chưa hiểu số tiền này' : '= ' + vnd(v)) : ''; }); }
 
 /* Ghi thanh toán nhanh */
-function payForm(id) { const c = cardById(id), st = cardState(c); txForm(null, { type: 'tt', card: id, amount: st.remain, note: `Trả sao kê ${fmtS(stmtKey(c, st.K))}` }); }
+function payForm(id) { const c = cardById(id), st = cardState(c); txForm(null, { type: 'tt', card: id, amount: st.remain, note: `Trả sao kê ${fmtS(st.stmtDate)}` }); }
+
+/* ================= NHẬP SAO KÊ TỪ NGÂN HÀNG ================= */
+let stF = null;
+function stmtForm(cid, sid) {
+  const c = cardById(cid), x = sid ? Object.assign({ id: sid }, S.docs[sid].data) : null, st = cardState(c);
+  stF = { cid, sid };
+  const close = x ? x.closeDate : st.stmtDate, due = x ? x.dueDate : st.due;
+  openSheet(`${shead(x ? 'Sửa sao kê' : 'Nhập sao kê ngân hàng')}
+    <p class="sub">Lấy số trên bảng sao kê hoặc app ngân hàng của <b>${esc(cardLabel(c))}</b>. App sẽ dùng đúng số này thay cho số tự tính.</p>
+    <div class="two"><div><label class="f" for="s-close">Ngày chốt sao kê</label><input class="in" id="s-close" type="date" value="${esc(close)}"></div>
+      <div><label class="f" for="s-due">Hạn thanh toán</label><input class="in" id="s-due" type="date" value="${esc(due)}"></div></div>
+    <p class="hint">Ngày chốt là ngày cuối của "Kỳ sao kê", ví dụ kỳ 26/10 – 25/11 thì chốt 25/11.</p>
+    <label class="f" for="s-bal">Dư nợ cuối kỳ (Outstanding Balance)</label><input class="in" id="s-bal" inputmode="decimal" data-money="h-sbal" placeholder="30.323.181" value="${esc(x ? moneyIn(x.balance) : '')}"><p class="hint" id="h-sbal"></p>
+    <label class="f" for="s-min">Thanh toán tối thiểu (không bắt buộc)</label><input class="in" id="s-min" inputmode="decimal" data-money="h-smin" placeholder="2.576.160" value="${esc(x && x.minDue ? moneyIn(x.minDue) : '')}"><p class="hint" id="h-smin"></p>
+    <label class="switch"><span>Lấy ngày chốt & hạn trả này làm lịch của thẻ</span><input type="checkbox" id="s-sync" checked></label>
+    <p class="mini">Giao dịch từ ngày chốt trở về trước đã nằm trong dư nợ này nên không bị cộng lại. Khoản đã trả sau ngày chốt thì ghi "Thanh toán" như bình thường.</p>
+    <button class="btn block" style="margin-top:14px" data-act="stmtSave">Lưu sao kê</button>
+    ${x ? `<button class="btn danger block" style="margin-top:10px" data-act="stmtDel">Xoá sao kê này</button>` : ''}`);
+  moneyHints();
+}
 
 /* ================= DÁN DANH SÁCH ================= */
 function parseDate(s) {
@@ -889,12 +920,26 @@ const A = {
     const n = txs().filter(t => t.card === d.id).length;
     if (!armed(n ? `Thẻ có ${n} giao dịch sẽ bị xoá cùng. Bấm lần nữa để xoá` : 'Bấm lần nữa để xoá thẻ')) return;
     const c = S.docs[d.id], tx = txs().filter(t => t.card === d.id).map(t => [t.id, S.docs[t.id].data]);
-    remove(d.id); tx.forEach(([id]) => remove(id)); closeSheet(); rerender();
-    toast('Đã xoá thẻ', () => { put(d.id, 'card', c.data); tx.forEach(([id, dt]) => put(id, 'tx', dt)); rerender(); });
+    const sts = stmtsOf(d.id).map(x => [x.id, S.docs[x.id].data]);
+    remove(d.id); tx.forEach(([id]) => remove(id)); sts.forEach(([id]) => remove(id)); closeSheet(); rerender();
+    toast('Đã xoá thẻ', () => { put(d.id, 'card', c.data); tx.forEach(([id, dt]) => put(id, 'tx', dt)); sts.forEach(([id, dt]) => put(id, 'stmt', dt)); rerender(); });
   },
   addTx: d => txForm(null, d && d.card ? { card: d.card } : null),
   editTx: d => txForm(d.id),
   pay: d => payForm(d.id),
+  stmtNew: d => stmtForm(d.id),
+  stmtEdit: d => { const x = S.docs[d.id]; if (x) stmtForm(x.data.card, d.id); },
+  stmtSave: () => {
+    const close = $('#s-close').value, due = $('#s-due').value, bal = parseMoney($('#s-bal').value), min = parseMoney($('#s-min').value);
+    if (!close || !due) return toast('Nhập ngày chốt và hạn thanh toán nhé');
+    if (due <= close) return toast('Hạn thanh toán phải sau ngày chốt sao kê');
+    if (isNaN(bal) || bal < 0) return toast('Nhập dư nợ cuối kỳ nhé (số dương)');
+    const c = cardById(stF.cid);
+    put(stF.sid || 's:' + uid(), 'stmt', { card: stF.cid, closeDate: close, dueDate: due, balance: bal, minDue: min > 0 ? min : 0 });
+    if ($('#s-sync').checked) { const sd = pkey(close).getDate(), dd = pkey(due).getDate(); if (+c.stmtDay !== sd || +c.dueDay !== dd) put(stF.cid, 'card', Object.assign({}, S.docs[stF.cid].data, { stmtDay: sd, dueDay: dd })); }
+    rerender(); cardSheet(stF.cid); toast('Đã lưu sao kê');
+  },
+  stmtDel: () => { if (!armed('Bấm lần nữa để xoá sao kê này')) return; const prev = S.docs[stF.sid].data; remove(stF.sid); rerender(); cardSheet(stF.cid); toast('Đã xoá sao kê', () => { put(stF.sid, 'stmt', prev); rerender(); }); },
   ttype: d => { txF.type = d.t; txForm.draw(); },
   tcard: d => { txF.card = d.id; txForm.draw(); },
   tcat: d => { txF.cat = d.c; txForm.draw(); },

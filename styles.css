@@ -341,3 +341,4 @@ input[type="date"].in::-webkit-datetime-edit { padding: 0; }
 .ocrbot { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 6px; margin-top: 6px; }
 .ocrrow .in { min-height: 38px; padding: 4px 10px; }
 .ocrrow input[type="date"].in { height: 38px; }
+.tapline { cursor: pointer; border-bottom: 1px dashed #EBD7DF; padding: 6px 0; }
