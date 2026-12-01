@@ -355,7 +355,7 @@ function renderTx() {
   return `<div class="monthbar"><button class="iconbtn" data-act="month" data-d="-1" aria-label="Tháng trước">${ico('i-left')}</button><b>${monthLabel(UI.month)}</b><button class="iconbtn" data-act="month" data-d="1" aria-label="Tháng sau">${ico('i-right')}</button></div>
   <div class="chips"><button class="chip txt ${UI.card === 'all' ? 'on' : ''}" data-act="fcard" data-id="all">Tất cả thẻ</button>${cs.map(c => `<button class="chip ${UI.card === c.id ? 'on' : ''}" data-act="fcard" data-id="${esc(c.id)}">${mas(c.mascot)}${esc(c.name || c.bank)}</button>`).join('')}</div>
   <div class="stats" style="margin-top:4px"><div class="stat"><div class="k">Đã chi</div><div class="v">${vnd(sum(['chi', 'phi']))}</div></div><div class="stat"><div class="k">Đã trả + hoàn</div><div class="v" style="color:var(--ok)">${vnd(sum(['tt', 'hoan']))}</div></div></div>
-  <div class="btns"><button class="btn sec sm" data-act="paste">${ico('i-paste')} Dán danh sách giao dịch</button></div>
+  <div class="btns"><button class="btn sm" data-act="ocr">📷 Nhập từ ảnh chụp</button><button class="btn sec sm" data-act="paste">${ico('i-paste')} Dán danh sách</button></div>
   ${!cs.length ? `<div class="empty"><p>Thêm thẻ trước rồi mới ghi giao dịch được nhé.</p><button class="btn" data-act="addCard">Thêm thẻ</button></div>` :
     !list.length ? `<div class="empty"><div class="parade">${mas('meo')}</div><p>Tháng này chưa có giao dịch nào.</p><button class="btn" data-act="addTx">${ico('i-plus')} Thêm giao dịch</button></div>` :
     Object.keys(groups).map(d => `<div class="day-h">${DOWL[pkey(d).getDay()]}, ${fmt(d)}</div><div class="card" style="padding:2px 12px;margin-bottom:6px"><ul class="rows">${groups[d].map(txRow).join('')}</ul></div>`).join('')}`;
@@ -419,6 +419,7 @@ function txForm(id, preset) {
   const t = id ? Object.assign({ id }, S.docs[id].data) : null;
   txF = Object.assign({ id, type: t ? t.type : 'chi', card: t ? t.card : (UI.card !== 'all' && cardById(UI.card) ? UI.card : cs[0].id), cat: t ? t.cat || 'khac' : 'an', inst: !!(t && t.inst && +t.inst.months > 1) }, preset || {});
   const draw = () => `${shead(t ? 'Sửa giao dịch' : 'Thêm giao dịch')}
+    ${t ? '' : `<button type="button" class="btn soft block sm" style="margin-bottom:10px" data-act="ocr">📷 Nhập nhanh từ ảnh chụp màn hình app ngân hàng</button>`}
     <div class="seg">${Object.keys(TYPES).map(k => `<button type="button" class="${txF.type === k ? 'on' : ''}" data-act="ttype" data-t="${k}">${TYPES[k]}</button>`).join('')}</div>
     <label class="f" for="t-amt">Số tiền</label>
     <input class="in big" id="t-amt" inputmode="decimal" data-money="h-amt" placeholder="0" value="${esc(txF.amtStr != null ? txF.amtStr : t ? moneyIn(t.amount) : (preset && preset.amount ? moneyIn(preset.amount) : ''))}">
@@ -533,7 +534,7 @@ function benMatch(b, qn, cats) {
 }
 const benRaw = (b, amt) => (b.kind === 'hoan' || b.kind === 'diem' || b.kind === 'giam') ? (+b.rate ? amt * b.rate / 100 : (+b.fixed || 0)) : 0;
 function benEarned(c, b, cur, all) { // đã "ăn" ưu đãi này bao nhiêu trong kỳ hiện tại (ước tính từ giao dịch đã ghi)
-  return (all || txs()).filter(t => t.card === c.id && t.type === 'chi' && stmtIdx(c, t.date) === cur && !(+b.min && +t.amount < +b.min) && benMatch(b, norm(t.note), [t.cat]))
+  return (all || txs()).filter(t => t.card === c.id && t.type === 'chi' && stmtIdx(c, t.date) === cur && !(+b.min && +t.amount < +b.min) && benMatch(b, norm(t.note + (t.mcc ? ' mcc ' + t.mcc : '')), [t.cat]))
     .reduce((s, t) => s + benRaw(b, +t.amount || 0), 0);
 }
 const benLevel = b => (+b.rate ? `${String(b.rate).replace('.', ',')}%` : +b.fixed ? vnd(b.fixed) : '');
@@ -674,6 +675,52 @@ function advisorSheet(preset) {
   moneyHints();
 }
 
+/* ================= NHẬP TỪ ẢNH CHỤP MÀN HÌNH ================= */
+let ocr = { card: null, rows: null, busy: false, msg: '' };
+const guessCat = r => { if (r.type !== 'chi') return ''; if (r.cat) return r.cat; const c = detectCats(r.note); return c.includes('online') ? 'online' : c[0] || 'khac'; };
+function ocrSheet() {
+  const cs = cards(); if (!cs.length) { toast('Thêm thẻ trước nhé'); return cardForm(); }
+  if (!ocr.card || !cardById(ocr.card)) ocr.card = UI.card !== 'all' && cardById(UI.card) ? UI.card : cs[0].id;
+  const draw = () => {
+    const ex = txs().filter(t => t.card === ocr.card), rows = ocr.rows || [];
+    rows.forEach(r => { r.dup = ex.some(x => sameTx(x, Object.assign({ card: ocr.card }, r))); if (r.on == null) r.on = !r.dup; });
+    const n = rows.filter(r => r.on).length;
+    return `${shead('Nhập từ ảnh chụp')}
+    <p class="sub">Chụp màn hình lịch sử giao dịch thẻ trong app ngân hàng rồi chọn ảnh ở đây. Ảnh được đọc ngay trên điện thoại, không gửi đi đâu.</p>
+    <label class="f">Vào thẻ</label>
+    <div class="chips">${cs.map(c => `<button type="button" class="chip ${ocr.card === c.id ? 'on' : ''}" data-act="ocrCard" data-id="${esc(c.id)}">${mas(c.mascot)}${esc(cardLabel(c))}</button>`).join('')}</div>
+    <label class="btn block" style="margin-top:8px;cursor:pointer">📷 ${rows.length ? 'Chọn thêm ảnh' : 'Chọn ảnh chụp màn hình'}<input type="file" accept="image/*" multiple id="ocr-file" hidden></label>
+    <p class="hint" id="ocr-msg">${esc(ocr.msg)}</p>
+    ${rows.length ? `<div class="sec-h" style="margin-top:12px"><h3>Đọc được ${rows.length} giao dịch</h3><button class="btn sm ghost" data-act="ocrClear">Xoá hết</button></div>
+      <p class="mini" style="margin:0 4px 6px">Kiểm tra lại, sửa nếu sai, bỏ tick dòng không muốn nhập.</p>
+      ${rows.map((r, i) => `<div class="ocrrow ${r.on ? '' : 'off'}">
+        <div class="ocrtop"><input type="checkbox" ${r.on ? 'checked' : ''} data-act="ocrTick" data-i="${i}" aria-label="Chọn dòng này">
+          <input class="in" data-o="note" data-i="${i}" value="${esc(r.note)}">
+          <select class="in" data-o="type" data-i="${i}">${Object.keys(TYPES).map(k => `<option value="${k}" ${r.type === k ? 'selected' : ''}>${TYPES[k]}</option>`).join('')}</select></div>
+        <div class="ocrbot"><input class="in" type="date" data-o="date" data-i="${i}" value="${esc(r.date)}"><input class="in" inputmode="decimal" data-o="amount" data-i="${i}" value="${esc(moneyIn(r.amount))}"></div>
+        <div class="mini" style="margin:4px 2px 0">${r.type === 'chi' ? `${(CAT[r.cat] || CAT.khac).e} ${(CAT[r.cat] || CAT.khac).n}` : TYPE_EMOJI[r.type] + ' ' + TYPES[r.type]}${r.mcc ? ' · MCC ' + esc(r.mcc) : ''}${r.dup ? ' · <b style="color:var(--warn)">đã có trong app</b>' : ''}${r.guessDate ? ' · <b style="color:var(--warn)">kiểm tra lại ngày</b>' : ''}</div></div>`).join('')}
+      <button class="btn block" style="margin-top:12px" data-act="ocrSave" ${n ? '' : 'disabled'}>Nhập ${n} giao dịch vào ${esc(cardLabel(cardById(ocr.card)))}</button>` : ''}`;
+  };
+  openSheet(draw(), () => setSheet(draw()));
+  ocrSheet.draw = () => setSheet(draw());
+}
+async function ocrRun(files) {
+  if (!files || !files.length || ocr.busy) return;
+  if (!window.THEXINH_OCR) return toast('Thiếu file ocr.js');
+  ocr.busy = true; const msg = t => { ocr.msg = t; const e = $('#ocr-msg'); if (e) e.textContent = t; };
+  msg('Đang chuẩn bị bộ đọc chữ… (lần đầu cần mạng, khoảng 3MB)');
+  try {
+    const rows = await window.THEXINH_OCR.readScreenshots([...files], p => {
+      if (p.stage === 'load' && /load|init/i.test(p.status || '')) msg(`Đang tải bộ đọc chữ… ${Math.round((p.p || 0) * 100)}%`);
+      if (p.stage === 'read') msg(`Đang đọc ảnh ${p.i + 1}/${p.n}…`);
+    });
+    rows.forEach(r => { r.cat = guessCat(r); });
+    ocr.rows = (ocr.rows || []).concat(rows);
+    msg(rows.length ? `Xong! Đọc được ${rows.length} giao dịch.` : 'Chưa đọc được giao dịch nào. Thử ảnh rõ hơn, chụp đúng màn hình lịch sử giao dịch nhé.');
+  } catch (e) { msg('Lỗi: ' + ((e && e.message) || e)); }
+  ocr.busy = false; if (ocrSheet.draw) ocrSheet.draw();
+}
+
 /* ================= NHẮC TRÊN LỊCH (.ics) ================= */
 function icsFor(c) {
   const st = cardState(c), due = st.remain > 0 && st.left >= 0 ? st.due : st.nextDue, d = due.replace(/-/g, ''), r = c.remind != null && c.remind !== '' ? +c.remind : settings().remind;
@@ -802,6 +849,16 @@ const A = {
   month: d => { UI.month += +d.d; saveUI(); rerender(); },
   fcard: d => { UI.card = d.id; saveUI(); rerender(); },
   paste: pasteSheet,
+  ocr: () => ocrSheet(),
+  ocrCard: d => { ocr.card = d.id; ocr.rows && ocr.rows.forEach(r => { r.on = null; }); ocrSheet.draw(); },
+  ocrClear: () => { ocr.rows = null; ocr.msg = ''; ocrSheet.draw(); },
+  ocrTick: (d, el) => { ocr.rows[+d.i].on = el.checked; ocrSheet.draw(); },
+  ocrSave: () => {
+    const sel = (ocr.rows || []).filter(r => r.on && r.amount > 0 && r.date); if (!sel.length) return;
+    sel.forEach((r, k) => { const t = { card: ocr.card, date: r.date, amount: r.amount, type: r.type, note: r.note, cat: r.type === 'chi' ? (r.cat || 'khac') : '', at: Date.now() + k }; if (r.mcc) t.mcc = r.mcc; put('t:' + uid(), 'tx', t); });
+    const c = cardById(ocr.card); ocr.rows = null; ocr.msg = ''; closeSheet();
+    UI.tab = 'tx'; UI.card = c.id; UI.month = ymOf(sel[0].date); saveUI(); render(); toast(`Đã nhập ${sel.length} giao dịch vào ${cardLabel(c)}`);
+  },
   pcard: d => { pasteCard = d.id; sheetRefresh(); },
   pasteSave: () => {
     const text = $('#p-text').value, r = parseLines(text);
@@ -903,6 +960,8 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Enter' && e.target.id === 'f-code') A.verifyCode();
 });
 document.addEventListener('change', e => {
+  if (e.target.id === 'ocr-file') { ocrRun(e.target.files); e.target.value = ''; return; }
+  if (e.target.dataset && e.target.dataset.o && ocr.rows) { const r = ocr.rows[+e.target.dataset.i], k = e.target.dataset.o, v = e.target.value; if (k === 'amount') r.amount = parseMoney(v) || 0; else if (k === 'type') { r.type = v; r.cat = guessCat(r); ocrSheet.draw(); } else r[k] = v; return; }
   if (e.target.id !== 'f-import' || !e.target.files[0]) return;
   const fr = new FileReader();
   fr.onload = () => {

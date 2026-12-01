@@ -31,6 +31,11 @@ ngày | số tiền | nội dung | loại | danh mục
 ```
 Trong app: Giao dịch → **Dán danh sách giao dịch** → chọn thẻ → dán → Nhập. Dòng trùng sẽ được bỏ qua.
 
+## Nhập giao dịch từ ảnh chụp màn hình
+Giao dịch → **📷 Nhập từ ảnh chụp** → chọn thẻ → chọn 1 hay nhiều ảnh chụp lịch sử giao dịch trong app ngân hàng → kiểm tra/sửa → Nhập.
+- Ảnh được đọc ngay trên điện thoại (Tesseract, file chữ `vie.traineddata.gz`), không gửi đi đâu. Lần đầu cần mạng để tải bộ đọc chữ.
+- App tự nhận ngày, số tiền (+ là tiền vào, − là tiền ra), tên cửa hàng, mã MCC → danh mục. Giao dịch đã có sẽ được bỏ tick.
+
 ## Ưu đãi thẻ & gợi ý thẻ nên quẹt
 - Mở thẻ → **🎁 Ưu đãi của thẻ**: thêm tay hoặc **Dán danh sách** theo mẫu:
 ```
