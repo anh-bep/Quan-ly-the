@@ -94,6 +94,7 @@ function instParts(c, t) {
 }
 /* Sao kê ngân hàng do người dùng nhập: lấy bản có ngày chốt mới nhất làm "mốc".
    Dư nợ cuối kỳ của sao kê đã gồm mọi giao dịch đến ngày chốt, nên giao dịch trước mốc không cộng lại nữa. */
+const balOf = cid => docsOf('bal').map(d => Object.assign({ id: d.id }, d.data)).filter(x => x.card === cid && x.date).sort((a, b) => (b.at || 0) - (a.at || 0))[0] || null;
 const stmtsOf = cid => docsOf('stmt').map(d => Object.assign({ id: d.id }, d.data)).filter(x => x.card === cid && x.closeDate).sort((a, b) => b.closeDate.localeCompare(a.closeDate));
 function ledger(c, all) {
   const out = [], A = stmtsOf(c.id)[0];
@@ -115,7 +116,12 @@ function cardState(c, all) {
     else if (p.amt < 0 && p.date <= T) credAfter += -p.amt;
   });
   (all || txs()).forEach(t => { if (t.card === c.id && (t.type === 'chi' || t.type === 'phi') && stmtIdx(c, t.date) === cur) cycleSpend += +t.amount || 0; });
-  const used = posted + locked, avail = lim - used;
+  let hold = 0; const SN = balOf(c.id);
+  if (SN) { // theo "Dư nợ hiện tại" trong app ngân hàng: đã gồm mọi giao dịch đến hết ngày cập nhật và phần trả góp chưa đến kỳ
+    posted = +SN.debt || 0; locked = 0; hold = +SN.hold || 0;
+    (all || txs()).forEach(t => { if (t.card !== c.id || t.date <= SN.date || t.date > T) return; const a = +t.amount || 0; posted += t.type === 'tt' || t.type === 'hoan' ? -a : a; });
+  }
+  const used = posted + locked + hold, avail = lim - used;
   const A = stmtsOf(c.id)[0], useA = A && stmtIdx(c, A.closeDate) === K;
   if (A && A.closeDate < T) hasClosed = true;
   const remain = Math.max(0, B - credAfter), due = useA && A.dueDate ? A.dueDate : dueKey(c, K), left = diffDays(T, due);
@@ -129,7 +135,7 @@ function cardState(c, all) {
     else { level = left <= remindDays ? 'warn' : 'info'; text = `Còn ${left} ngày đến hạn ${fmtS(due)}`; }
   } else if (hasClosed) { level = 'ok'; text = 'Kỳ trước không có dư nợ'; }
   const short = level === 'ok' && remain <= 0 && B > 0 ? 'Đã trả đủ ✓' : level === 'bad' ? (left === 0 ? 'Hạn hôm nay' : `Quá hạn ${-left} ngày`) : (level === 'warn' || level === 'info') ? `Còn ${left} ngày · hạn ${fmtS(due)}` : text;
-  return { short, posted, locked, used, avail, lim, K, cur, B, credAfter, remain, due, left, level, text, cycleSpend, A, useA, minDue, minLeft, stmtDate: useA ? A.closeDate : stmtKey(c, K),
+  return { SN, hold, short, posted, locked, used, avail, lim, K, cur, B, credAfter, remain, due, left, level, text, cycleSpend, A, useA, minDue, minLeft, stmtDate: useA ? A.closeDate : stmtKey(c, K),
     nextStmt: stmtKey(c, cur), nextDue: dueKey(c, cur), L };
 }
 const cycleRange = (c, ym) => { const prev = pkey(stmtKey(c, ym - 1)); prev.setDate(prev.getDate() + 1); return [dkey(prev), stmtKey(c, ym)]; };
@@ -351,7 +357,7 @@ function renderHome() {
   if (!cs.length) return `<div class="card hello">${mas(settings().mascot)}<div><h2>Chào công chúa!</h2><p class="sub">Thêm thẻ tín dụng đầu tiên để em canh hạn mức và ngày trả nợ giúp nhé.</p></div></div>
     <div class="empty"><div class="parade">${['heo', 'meo', 'kilan', 'cao', 'coc'].map(mas).join('')}</div><p>Mỗi thẻ được chọn một linh vật riêng.</p><button class="btn" data-act="addCard">${ico('i-plus')} Thêm thẻ đầu tiên</button></div>`;
   const sts = cs.map(c => [c, cardState(c, all)]);
-  const debt = sts.reduce((s, [, x]) => s + Math.max(0, x.used), 0), avail = sts.reduce((s, [, x]) => s + x.avail, 0);
+  const debt = sts.reduce((s, [, x]) => s + Math.max(0, x.posted + x.locked), 0), avail = sts.reduce((s, [, x]) => s + x.avail, 0);
   const dueList = sts.filter(([, x]) => x.remain > 0).sort((a, b) => a[1].due.localeCompare(b[1].due));
   const totalDue = dueList.reduce((s, [, x]) => s + x.remain, 0);
   return `
@@ -378,10 +384,12 @@ function cardSheet(id) {
     return `${shead(esc(c.name || c.bank || 'Thẻ'))}
       ${ccHTML(c, st).replace('data-act="card"', 'data-act="editCard"')}
       <button class="btn soft block" style="margin-bottom:14px" data-act="benefits" data-id="${esc(id)}">🎁 Ưu đãi của thẻ (${(c.benefits || []).filter(benValid).length})</button>
-      <div class="stats" style="margin-top:0"><div class="stat"><div class="k">Dư nợ đã ghi</div><div class="v">${vnd(st.posted)}</div></div><div class="stat"><div class="k">Trả góp còn giữ</div><div class="v">${vnd(st.locked)}</div></div></div>
+      <div class="stats" style="margin-top:0"><div class="stat"><div class="k">Dư nợ hiện tại</div><div class="v">${vnd(st.posted)}</div></div><div class="stat"><div class="k">${st.SN ? 'Đang phong toả' : 'Trả góp chưa đến kỳ'}</div><div class="v">${vnd(st.SN ? st.hold : st.locked)}</div></div></div>
+      <p class="mini" style="margin:6px 4px 0">${st.SN ? `🔄 Theo app ngân hàng ngày ${fmt(st.SN.date)}, cộng giao dịch từ ngày ${fmtS(dkey(new Date(pkey(st.SN.date).getTime() + 864e5)))} trở đi.` : 'Số app tự tính. Nên cập nhật theo app ngân hàng cho khớp.'}</p>
+      <button class="btn sec sm block" style="margin-top:8px" data-act="balNew" data-id="${esc(id)}">🔄 Cập nhật số dư theo app ngân hàng</button>
       <div class="box"><h3>Kỳ sao kê ${fmt(st.stmtDate)}</h3>
         ${st.useA ? `<p class="mini" style="margin:2px 0 6px">📄 Theo sao kê ngân hàng đã nhập</p>` : ''}
-        ${st.B > 0 ? `<div class="kv"><span>Số tiền sao kê</span><b>${vnd(st.B)}</b></div>${st.minDue ? `<div class="kv"><span>Thanh toán tối thiểu</span><b>${vnd(st.minDue)}${st.minLeft < st.minDue ? ` (còn ${vnd(st.minLeft)})` : ''}</b></div>` : ''}<div class="kv"><span>Đã trả / hoàn sau sao kê</span><b>${vnd(st.credAfter)}</b></div>
+        ${st.B > 0 ? `<div class="kv"><span>Số tiền sao kê</span><b>${vnd(st.B)}</b></div>${st.useA && +st.A.total > +st.A.balance ? `<div class="kv"><span>Tổng dư nợ (gồm trả góp)</span><b>${vnd(st.A.total)}</b></div>` : ''}${st.minDue ? `<div class="kv"><span>Thanh toán tối thiểu</span><b>${vnd(st.minDue)}${st.minLeft < st.minDue ? ` (còn ${vnd(st.minLeft)})` : ''}</b></div>` : ''}<div class="kv"><span>Đã trả / hoàn sau sao kê</span><b>${vnd(st.credAfter)}</b></div>
         <div class="kv"><span>Còn phải trả</span><b style="color:${st.remain > 0 ? 'var(--bad)' : 'var(--ok)'}">${vnd(st.remain)}</b></div><div class="kv"><span>Hạn thanh toán</span><b>${fmt(st.due)}</b></div>
         <div style="margin-top:6px"><span class="pill ${pillCls(st.level)}">${esc(st.text)}</span></div>
         ${st.remain > 0 ? `<button class="btn block" style="margin-top:12px" data-act="pay" data-id="${esc(id)}">Ghi đã thanh toán</button>` : ''}`
@@ -405,7 +413,8 @@ function cardSheet(id) {
   };
   openSheet(draw(), () => setSheet(draw()));
 }
-function planRow(ps) {
+function planRow(ps0) {
+  const t0 = ps0[0].tx, c0 = cardById(t0.card), ps = c0 ? instParts(c0, t0).map(p => Object.assign({ tx: t0, inst: true }, p)) : ps0; // luôn tính đủ các kỳ, kể cả kỳ trước ngày sao kê đã nhập
   const t = ps[0].tx, T = today(), done = ps.filter(p => p.date <= T).length, n = ps.length, left = ps.filter(p => p.date > T).reduce((s, p) => s + p.principal, 0), c = cardById(t.card);
   return `<li class="row tap" data-act="editTx" data-id="${esc(t.id)}"><span class="dot" style="background:${c ? M(c.mascot).bg : '#fff'}">${c ? MS.svgOf(c.mascot) : '💳'}</span>
     <div class="grow"><div class="t1">${esc(t.note || 'Trả góp')}</div><div class="t2">${esc(cardLabel(c))} · đã góp ${done}/${n} kỳ · còn gốc ${vnd(left)}</div>
@@ -441,7 +450,7 @@ function renderTx() {
 function renderGop() {
   const all = txs(), T = today();
   const plans = [];
-  cards().forEach(c => { const L = ledger(c, all).filter(p => p.inst); const g = {}; L.forEach(p => (g[p.tx.id] = g[p.tx.id] || []).push(p)); Object.values(g).forEach(ps => plans.push(ps)); });
+  cards().forEach(c => { all.filter(t => t.card === c.id && t.type === 'chi' && t.inst && +t.inst.months > 1).forEach(t => plans.push(instParts(c, t).map(p => Object.assign({ tx: t, inst: true }, p)))); });
   const active = plans.filter(ps => ps.some(p => p.date > T)), done = plans.filter(ps => !ps.some(p => p.date > T));
   const monthly = active.reduce((s, ps) => { const nx = ps.find(p => p.date > T); return s + (nx ? nx.amt : 0); }, 0);
   const left = active.reduce((s, ps) => s + ps.filter(p => p.date > T).reduce((a, p) => a + p.principal, 0), 0);
@@ -526,6 +535,24 @@ function moneyHints() { document.querySelectorAll('[data-money]').forEach(i => {
 /* Ghi thanh toán nhanh */
 function payForm(id) { const c = cardById(id), st = cardState(c); txForm(null, { type: 'tt', card: id, amount: st.remain, note: `Trả sao kê ${fmtS(st.stmtDate)}` }); }
 
+/* ================= CẬP NHẬT SỐ DƯ THEO APP NGÂN HÀNG ================= */
+let balF = null;
+function balForm(cid) {
+  const c = cardById(cid), x = balOf(cid); balF = { cid };
+  const draw = () => `${shead('Cập nhật số dư')}
+    <p class="sub">Mở app ngân hàng → mục "Chi tiêu và hạn mức" (hoặc thông tin thẻ) của <b>${esc(cardLabel(c))}</b>, chép 3 số sang đây.</p>
+    <label class="f" for="b-lim">Hạn mức tín dụng</label><input class="in" id="b-lim" inputmode="decimal" data-money="h-blim" value="${esc(moneyIn(c.limit))}"><p class="hint" id="h-blim"></p>
+    <label class="f" for="b-debt">Dư nợ hiện tại</label><input class="in" id="b-debt" inputmode="decimal" data-money="h-bdebt" placeholder="26.216.593" value="${esc(x ? moneyIn(x.debt) : '')}"><p class="hint" id="h-bdebt"></p>
+    <label class="f" for="b-hold">Số tiền phong toả (giao dịch đang chờ, không bắt buộc)</label><input class="in" id="b-hold" inputmode="decimal" data-money="h-bhold" placeholder="549.174" value="${esc(x && x.hold ? moneyIn(x.hold) : '')}"><p class="hint" id="h-bhold"></p>
+    <div class="box" id="b-check"></div>
+    <label class="f" for="b-date">Ngày xem số dư</label><input class="in" id="b-date" type="date" value="${esc(today())}">
+    <p class="mini">Số dư này đã gồm mọi giao dịch đến hết ngày đã chọn, kể cả trả góp chưa đến kỳ. Giao dịch từ ngày hôm sau trở đi app sẽ tự cộng thêm.</p>
+    <button class="btn block" style="margin-top:14px" data-act="balSave">Lưu số dư</button>
+    ${x ? `<button class="btn ghost block" style="margin-top:6px" data-act="balDel">Bỏ, quay lại để app tự tính</button>` : ''}`;
+  openSheet(draw()); moneyHints(); balCheck();
+}
+function balCheck() { const e = $('#b-check'); if (!e) return; const l = parseMoney($('#b-lim').value) || 0, d = parseMoney($('#b-debt').value) || 0, h = parseMoney($('#b-hold').value) || 0; e.innerHTML = `<div class="kv"><span>Còn dùng được (tự tính)</span><b>${vnd(l - d - h)}</b></div><p class="mini" style="margin:2px 0 0">So với "Số tiền khả dụng" trong app ngân hàng, khớp là đúng.</p>`; }
+
 /* ================= NHẬP SAO KÊ TỪ NGÂN HÀNG ================= */
 let stF = null;
 function stmtForm(cid, sid) {
@@ -537,7 +564,9 @@ function stmtForm(cid, sid) {
     <div class="two"><div><label class="f" for="s-close">Ngày chốt sao kê</label><input class="in" id="s-close" type="date" value="${esc(close)}"></div>
       <div><label class="f" for="s-due">Hạn thanh toán</label><input class="in" id="s-due" type="date" value="${esc(due)}"></div></div>
     <p class="hint">Ngày chốt là ngày cuối của "Kỳ sao kê", ví dụ kỳ 26/10 – 25/11 thì chốt 25/11.</p>
-    <label class="f" for="s-bal">Dư nợ cuối kỳ (Outstanding Balance)</label><input class="in" id="s-bal" inputmode="decimal" data-money="h-sbal" placeholder="30.323.181" value="${esc(x ? moneyIn(x.balance) : '')}"><p class="hint" id="h-sbal"></p>
+    <label class="f" for="s-bal">Số tiền phải trả kỳ này</label><input class="in" id="s-bal" inputmode="decimal" data-money="h-sbal" placeholder="26.348.181" value="${esc(x ? moneyIn(x.balance) : '')}"><p class="hint" id="h-sbal"></p>
+    <p class="mini" style="margin:2px 4px 0">Thẻ có trả góp: lấy ô <b>"Số dư cuối kỳ (nếu có khoản trả góp)"</b>. Không có trả góp: lấy ô "Số dư cuối kỳ".</p>
+    <label class="f" for="s-tot">Tổng dư nợ cuối kỳ, gồm cả trả góp (không bắt buộc)</label><input class="in" id="s-tot" inputmode="decimal" data-money="h-stot" placeholder="30.323.181" value="${esc(x && x.total ? moneyIn(x.total) : '')}"><p class="hint" id="h-stot"></p>
     <label class="f" for="s-min">Thanh toán tối thiểu (không bắt buộc)</label><input class="in" id="s-min" inputmode="decimal" data-money="h-smin" placeholder="2.576.160" value="${esc(x && x.minDue ? moneyIn(x.minDue) : '')}"><p class="hint" id="h-smin"></p>
     <label class="switch"><span>Lấy ngày chốt & hạn trả này làm lịch của thẻ</span><input type="checkbox" id="s-sync" checked></label>
     <p class="mini">Giao dịch từ ngày chốt trở về trước đã nằm trong dư nợ này nên không bị cộng lại. Khoản đã trả sau ngày chốt thì ghi "Thanh toán" như bình thường.</p>
@@ -920,7 +949,8 @@ const A = {
     const n = txs().filter(t => t.card === d.id).length;
     if (!armed(n ? `Thẻ có ${n} giao dịch sẽ bị xoá cùng. Bấm lần nữa để xoá` : 'Bấm lần nữa để xoá thẻ')) return;
     const c = S.docs[d.id], tx = txs().filter(t => t.card === d.id).map(t => [t.id, S.docs[t.id].data]);
-    const sts = stmtsOf(d.id).map(x => [x.id, S.docs[x.id].data]);
+    const sts = stmtsOf(d.id).map(x => [x.id, S.docs[x.id].data]), bals = docsOf('bal').filter(x => x.data.card === d.id).map(x => [x.id, x.data]);
+    bals.forEach(([id]) => remove(id));
     remove(d.id); tx.forEach(([id]) => remove(id)); sts.forEach(([id]) => remove(id)); closeSheet(); rerender();
     toast('Đã xoá thẻ', () => { put(d.id, 'card', c.data); tx.forEach(([id, dt]) => put(id, 'tx', dt)); sts.forEach(([id, dt]) => put(id, 'stmt', dt)); rerender(); });
   },
@@ -928,6 +958,17 @@ const A = {
   editTx: d => txForm(d.id),
   pay: d => payForm(d.id),
   stmtNew: d => stmtForm(d.id),
+  balNew: d => balForm(d.id),
+  balSave: () => {
+    const lim = parseMoney($('#b-lim').value), debt = parseMoney($('#b-debt').value), hold = parseMoney($('#b-hold').value), date = $('#b-date').value || today();
+    if (isNaN(debt) || debt < 0) return toast('Nhập dư nợ hiện tại nhé');
+    if (!(lim > 0)) return toast('Nhập hạn mức nhé');
+    const c = cardById(balF.cid); if (+c.limit !== lim) put(balF.cid, 'card', Object.assign({}, S.docs[balF.cid].data, { limit: lim }));
+    const old = balOf(balF.cid);
+    put(old ? old.id : 'b:' + uid(), 'bal', { card: balF.cid, debt, hold: hold > 0 ? hold : 0, date, at: Date.now() });
+    rerender(); cardSheet(balF.cid); toast('Đã cập nhật số dư');
+  },
+  balDel: () => { const x = balOf(balF.cid); if (x) remove(x.id); rerender(); cardSheet(balF.cid); toast('Đã chuyển về để app tự tính'); },
   stmtEdit: d => { const x = S.docs[d.id]; if (x) stmtForm(x.data.card, d.id); },
   stmtSave: () => {
     const close = $('#s-close').value, due = $('#s-due').value, bal = parseMoney($('#s-bal').value), min = parseMoney($('#s-min').value);
@@ -935,9 +976,13 @@ const A = {
     if (due <= close) return toast('Hạn thanh toán phải sau ngày chốt sao kê');
     if (isNaN(bal) || bal < 0) return toast('Nhập dư nợ cuối kỳ nhé (số dương)');
     const c = cardById(stF.cid);
-    put(stF.sid || 's:' + uid(), 'stmt', { card: stF.cid, closeDate: close, dueDate: due, balance: bal, minDue: min > 0 ? min : 0 });
+    const tot = parseMoney($('#s-tot').value);
+    if (tot > 0 && tot < bal) return toast('Tổng dư nợ phải lớn hơn hoặc bằng số phải trả kỳ này');
+    put(stF.sid || 's:' + uid(), 'stmt', { card: stF.cid, closeDate: close, dueDate: due, balance: bal, total: tot > 0 ? tot : 0, minDue: min > 0 ? min : 0 });
     if ($('#s-sync').checked) { const sd = pkey(close).getDate(), dd = pkey(due).getDate(); if (+c.stmtDay !== sd || +c.dueDay !== dd) put(stF.cid, 'card', Object.assign({}, S.docs[stF.cid].data, { stmtDay: sd, dueDay: dd })); }
-    rerender(); cardSheet(stF.cid); toast('Đã lưu sao kê');
+    rerender(); cardSheet(stF.cid);
+    const instLeft = tot > bal ? tot - bal : 0, have = cardState(cardById(stF.cid)).L.filter(p => p.inst && p.date > close).reduce((s, p) => s + p.principal, 0);
+    toast(instLeft && Math.abs(instLeft - have) > 1000 ? `Đã lưu. Còn ${vnd(instLeft)} trả góp chưa đến kỳ: thêm khoản trả góp vào app để tính đúng các tháng sau` : 'Đã lưu sao kê');
   },
   stmtDel: () => { if (!armed('Bấm lần nữa để xoá sao kê này')) return; const prev = S.docs[stF.sid].data; remove(stF.sid); rerender(); cardSheet(stF.cid); toast('Đã xoá sao kê', () => { put(stF.sid, 'stmt', prev); rerender(); }); },
   ttype: d => { txF.type = d.t; txForm.draw(); },
@@ -1102,6 +1147,7 @@ document.addEventListener('click', e => {
 document.addEventListener('input', e => {
   if (e.target.dataset && e.target.dataset.money) moneyHints();
   if (e.target.id === 'p-text') pasteHint();
+  if (['b-lim', 'b-debt', 'b-hold'].includes(e.target.id)) balCheck();
   if (e.target.id === 'bank-q') $('#banklist').innerHTML = bankList(e.target.value);
   if (e.target.id === 'pb-text') { const h = $('#pb-hint'), r = parseBenLines(e.target.value); if (h) h.textContent = e.target.value.trim() ? `Đọc được ${r.ok.length} ưu đãi${r.bad.length ? `, ${r.bad.length} dòng chưa hiểu` : ''}.` : ''; }
   if (e.target.id === 'a-q' || e.target.id === 'a-amt') { adv.q = $('#a-q').value; adv.amt = $('#a-amt').value; clearTimeout(window.__adv); window.__adv = setTimeout(() => advisorSheet.update && advisorSheet.update(), 200); }
