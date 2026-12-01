@@ -52,6 +52,7 @@ Mỗi thẻ chọn 1 linh vật; banner thẻ dùng `card` làm nền đặc v�
 | cao | Cáo 9 đuôi | `#D2475C` | `#E3F4FF` | `#E8455F` | `#7A1C30` |
 | koi | Cá chép koi | `#2C5299` | `#DDF4F8` | `#F08A24` | `#0E5563` |
 | gau | Gấu | `#9A6A45` | `#F5E8DC` | `#9A6A45` | `#5E3B20` |
+| gi | Gi béo (corgi, thêm 01/12/2026) | `#24807A` | `#FFEEDD` | `#E8853D` | `#7A3A10` |
 | tho | Thỏ | `#D45C80` | `#FFEFF3` | `#F06A8C` | `#7A2440` |
 
 Thêm linh vật mới: tách nền hình thành PNG 320×320 nền trong suốt, đặt tên `m-<id>.png`, thêm 1 dòng vào `MASCOTS` và vào bảng này, thêm tên file vào `SHELL` trong sw.js. (Chưa có hình tì hưu.)

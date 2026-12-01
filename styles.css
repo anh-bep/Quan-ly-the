@@ -309,3 +309,16 @@ label.f { margin: 10px 4px 4px; }
 .bankrow.on { background: var(--pinkL); border-radius: 10px; }
 .cc .blogo { height: 20px; min-width: 32px; padding: 2px 5px; border-radius: 6px; }
 .cc .blogo img { height: 14px; max-width: 56px; }
+
+/* 1.3.1: số thẻ cạnh tên, nhãn trên 1 hàng */
+.cc .l4 { font-size: 13px; font-weight: 700; letter-spacing: 1px; opacity: .92; margin-left: 4px; white-space: nowrap; }
+.cc .foot { flex-wrap: nowrap; overflow: hidden; }
+.cc .foot .pill { flex: none; }
+/* 1.3.2: thanh tab dưới thấp hơn */
+.tabs { padding: 2px 4px max(2px, calc(var(--safe-b) - 14px)); }
+.tabs button { min-height: 40px; padding: 4px 0 0; line-height: 1.2; }
+.tabs svg.i { width: 20px; height: 20px; }
+.tabs .fab { width: 48px; height: 48px; margin: -16px auto 0; border-width: 3px; }
+.tabs .fab svg.i { width: 24px; height: 24px; }
+.view { padding-bottom: calc(80px + var(--safe-b)); }
+.toast { bottom: calc(70px + var(--safe-b)); }

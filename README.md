@@ -35,7 +35,8 @@ Trong app: Giao dịch → **Dán danh sách giao dịch** → chọn thẻ → 
 - Mở thẻ → **🎁 Ưu đãi của thẻ**: thêm tay hoặc **Dán danh sách** theo mẫu:
 ```
 tên | áp dụng ở | loại | mức | tối đa/kỳ | chi tối thiểu | hạn đến | ghi chú
-Hoàn tiền online | shopee, lazada | hoàn | 10% | 300k | 0 | 31/12/2026 |
+Hoàn tiền online | shopee, lazada | hoàn | 10% | 300k | kỳ 4tr | 31/12/2026 |
+(cột "chi tối thiểu": ghi "kỳ 4tr" nếu điều kiện là tổng chi cả kỳ sao kê, ghi "3tr" nếu là mỗi giao dịch)
 ```
 - Nút kính lúp ở góc trên (hoặc ô "Sắp mua gì?"): gõ "mua đồ Shopee", nhập số tiền → app xếp hạng thẻ theo tiền ưu đãi ước tính (đã trừ phần ưu đãi đã dùng trong kỳ), số ngày miễn lãi, hạn mức còn lại.
 

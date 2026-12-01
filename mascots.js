@@ -10,6 +10,7 @@ const MASCOTS = [
   { id: 'cao',   name: 'Cáo 9 đuôi',    bg: '#E3F4FF', main: '#E8455F', deep: '#7A1C30', card: '#D2475C' },
   { id: 'koi',   name: 'Cá chép koi',   bg: '#DDF4F8', main: '#F08A24', deep: '#0E5563', card: '#2C5299' },
   { id: 'gau',   name: 'Gấu',           bg: '#F5E8DC', main: '#9A6A45', deep: '#5E3B20', card: '#9A6A45' },
+  { id: 'gi',    name: 'Gi béo',        bg: '#FFEEDD', main: '#E8853D', deep: '#7A3A10', card: '#24807A' },
   { id: 'tho',   name: 'Thỏ',           bg: '#FFEFF3', main: '#F06A8C', deep: '#7A2440', card: '#D45C80' },
 ];
 const byId = Object.fromEntries(MASCOTS.map(m => [m.id, m]));

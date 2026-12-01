@@ -35,6 +35,7 @@ function parseMoney(s) {
   if (!/^[\d.,]+$/.test(t)) return NaN;
   return parseInt(t.replace(/[.,]/g, ''), 10);
 }
+const vndS = n => { const a = Math.abs(+n || 0); if (a >= 1e9) return (Math.round(a / 1e8) / 10).toString().replace('.', ',') + ' tỷ'; if (a >= 1e6) return (Math.round(a / 1e5) / 10).toString().replace('.', ',') + 'tr'; return vnd(a); };
 const moneyIn = v => (v ? String(v).replace(/\B(?=(\d{3})+(?!\d))/g, '.') : '');
 
 /* ================= LƯU TRỮ TRÊN MÁY ================= */
@@ -76,7 +77,7 @@ const bankLogo = b => b && b.logo ? `<img src="${b.logo}" alt="">` : `<b class="
 const cards = () => docsOf('card').map(d => Object.assign({ id: d.id }, d.data)).sort((a, b) => (a.order || 0) - (b.order || 0));
 const cardById = id => { const d = S.docs[id]; return d && !d.deleted ? Object.assign({ id }, d.data) : null; };
 const txs = () => docsOf('tx').map(d => Object.assign({ id: d.id }, d.data));
-const cardLabel = c => c ? `${c.name || c.bank || 'Thẻ'}${c.last4 ? ' ••' + c.last4 : ''}` : 'Thẻ đã xoá';
+const cardLabel = c => c ? `${c.name || c.bank || 'Thẻ'}${c.last4 ? ' *' + c.last4 : ''}` : 'Thẻ đã xoá';
 
 /* Kỳ sao kê: kỳ "ym" chốt vào ngày sao kê của tháng ym; hạn thanh toán là ngày dueDay sau đó */
 const stmtKey = (c, ym) => ymKey(ym, +c.stmtDay || 1);
@@ -118,7 +119,8 @@ function cardState(c, all) {
     else if (left === 0) { level = 'bad'; text = 'Hạn trả là hôm nay'; }
     else { level = left <= remindDays ? 'warn' : 'info'; text = `Còn ${left} ngày đến hạn ${fmtS(due)}`; }
   } else if (hasClosed) { level = 'ok'; text = 'Kỳ trước không có dư nợ'; }
-  return { posted, locked, used, avail, lim, K, cur, B, credAfter, remain, due, left, level, text, cycleSpend,
+  const short = level === 'ok' && remain <= 0 && B > 0 ? 'Đã trả đủ ✓' : level === 'bad' ? (left === 0 ? 'Hạn hôm nay' : `Quá hạn ${-left} ngày`) : (level === 'warn' || level === 'info') ? `Còn ${left} ngày · hạn ${fmtS(due)}` : text;
+  return { short, posted, locked, used, avail, lim, K, cur, B, credAfter, remain, due, left, level, text, cycleSpend,
     nextStmt: stmtKey(c, cur), nextDue: dueKey(c, cur), L };
 }
 const cycleRange = (c, ym) => { const prev = pkey(stmtKey(c, ym - 1)); prev.setDate(prev.getDate() + 1); return [dkey(prev), stmtKey(c, ym)]; };
@@ -264,12 +266,11 @@ function ccHTML(c, st) {
   const m = M(c.mascot), pct = st.lim > 0 ? Math.max(0, Math.min(100, st.used / st.lim * 100)) : 0;
   return `<button type="button" class="cc" data-act="card" data-id="${esc(c.id)}" style="background:${m.card}">
     ${mas(m.id)}
-    <div class="bank">${bankOf(c) ? `<span class="blogo">${bankLogo(bankOf(c))}</span>` : ''}${esc(c.bank || 'Ngân hàng')}</div>
-    <div class="nm">${esc(c.name || c.bank || 'Thẻ của mình')}</div>
-    <div class="num">•••• ${esc(c.last4 || '····')}</div>
+    <div class="bank">${bankOf(c) && bankOf(c).logo ? `<span class="blogo">${bankLogo(bankOf(c))}</span>` : esc(c.bank || 'Ngân hàng')}</div>
+    <div class="nm">${esc(c.name || c.bank || 'Thẻ của mình')}${c.last4 ? ` <span class="l4">*${esc(c.last4)}</span>` : ''}</div>
     <div class="avail">Còn dùng được <b>${vnd(st.avail)}</b></div>
     <div class="bar" aria-label="Đã dùng ${Math.round(pct)}% hạn mức"><i style="width:${pct}%"></i></div>
-    <div class="foot"><span class="pill glass">Hạn mức ${vnd(st.lim)}</span><span class="pill ${pillCls(st.level) || 'glass'}">${esc(st.text)}</span><span class="pill glass">🎁 ${(c.benefits || []).filter(benValid).length ? (c.benefits || []).filter(benValid).length + ' ưu đãi' : 'Chưa nhập ưu đãi'}</span></div>
+    <div class="foot"><span class="pill glass">HM ${vndS(st.lim)}</span><span class="pill ${pillCls(st.level) || 'glass'}">${esc(st.short)}</span><span class="pill glass">🎁 ${(c.benefits || []).filter(benValid).length ? (c.benefits || []).filter(benValid).length + ' ưu đãi' : 'Chưa có ưu đãi'}</span></div>
   </button>`;
 }
 function renderHome() {
@@ -538,7 +539,7 @@ function benEarned(c, b, cur, all) { // đã "ăn" ưu đãi này bao nhiêu tro
 const benLevel = b => (+b.rate ? `${String(b.rate).replace('.', ',')}%` : +b.fixed ? vnd(b.fixed) : '');
 function benText(b) {
   const where = [kwList(b).length ? String(b.kw).split(/[,;]/).map(x => x.trim()).filter(Boolean).join(', ') : '', (b.cats || []).map(x => CAT[x] ? CAT[x].n : '').filter(Boolean).join(', ')].filter(Boolean).join(' · ') || 'Mọi chi tiêu';
-  return [where, +b.cap ? `tối đa ${vnd(b.cap)}/kỳ` : '', +b.min ? `từ ${vnd(b.min)}/giao dịch` : '', b.to ? `đến ${fmt(b.to)}` : ''].filter(Boolean).join(' · ');
+  return [where, +b.cap ? `tối đa ${vnd(b.cap)}/kỳ` : '', +b.min ? `từ ${vnd(b.min)}/giao dịch` : '', +b.cycleMin ? `khi tổng chi kỳ từ ${vndS(b.cycleMin)}` : '', b.to ? `đến ${fmt(b.to)}` : ''].filter(Boolean).join(' · ');
 }
 
 function benefitSheet(cid, intro) {
@@ -571,13 +572,14 @@ function benForm(cid, bid) {
     <p class="hint">Để trống từ khoá và danh mục = áp dụng cho mọi chi tiêu.</p>
     <label class="f">Hoặc theo danh mục</label><div class="catg">${CATS.map(x => `<button type="button" class="${benF.cats.includes(x.id) ? 'on' : ''}" data-act="bcat" data-c="${x.id}">${x.e} ${x.n}</button>`).join('')}</div>
     ${['hoan', 'giam', 'diem'].includes(benF.kind) ? `<div class="two"><div><label class="f" for="bf-cap">Tối đa mỗi kỳ</label><input class="in" id="bf-cap" inputmode="decimal" placeholder="300k" value="${esc(benF.cap != null ? benF.cap : b && b.cap ? moneyIn(b.cap) : '')}"></div>
-      <div><label class="f" for="bf-min">Chi tối thiểu</label><input class="in" id="bf-min" inputmode="decimal" placeholder="0" value="${esc(benF.min != null ? benF.min : b && b.min ? moneyIn(b.min) : '')}"></div></div>` : ''}
+      <div><label class="f" for="bf-min">Tối thiểu/giao dịch</label><input class="in" id="bf-min" inputmode="decimal" placeholder="0" value="${esc(benF.min != null ? benF.min : b && b.min ? moneyIn(b.min) : '')}"></div></div>
+      <label class="f" for="bf-cmin">Tổng chi tối thiểu cả kỳ sao kê</label><input class="in" id="bf-cmin" inputmode="decimal" placeholder="Ví dụ 4tr" value="${esc(benF.cmin != null ? benF.cmin : b && b.cycleMin ? moneyIn(b.cycleMin) : '')}">` : ''}
     <label class="f" for="bf-to">Hạn ưu đãi (bỏ trống nếu không hạn)</label><input class="in" id="bf-to" type="date" value="${esc(benF.to != null ? benF.to : b ? b.to || '' : '')}">
     <label class="f" for="bf-note">Ghi chú</label><input class="in" id="bf-note" placeholder="Thứ 6 hằng tuần, nhập mã…" value="${esc(benF.note != null ? benF.note : b ? b.note || '' : '')}">
     <button class="btn block" style="margin-top:16px" data-act="saveBen">${b ? 'Lưu ưu đãi' : 'Thêm ưu đãi'}</button>
     ${b ? `<button class="btn danger block" style="margin-top:10px" data-act="delBen">Xoá ưu đãi</button>` : ''}
     <button class="btn ghost block" style="margin-top:6px" data-act="backBen">← Quay lại danh sách ưu đãi</button>`;
-  const keep = () => { [['title', '#bf-title'], ['level', '#bf-level'], ['kw', '#bf-kw'], ['cap', '#bf-cap'], ['min', '#bf-min'], ['to', '#bf-to'], ['note', '#bf-note']].forEach(([k, q]) => { const e = $(q); if (e) benF[k] = e.value; }); };
+  const keep = () => { [['title', '#bf-title'], ['level', '#bf-level'], ['kw', '#bf-kw'], ['cap', '#bf-cap'], ['min', '#bf-min'], ['cmin', '#bf-cmin'], ['to', '#bf-to'], ['note', '#bf-note']].forEach(([k, q]) => { const e = $(q); if (e) benF[k] = e.value; }); };
   benForm.redraw = () => { keep(); setSheet(draw()); };
   benForm.keep = keep;
   openSheet(draw());
@@ -591,8 +593,8 @@ function parseBenLines(text) {
     const kn = norm(p[2]); const kind = /hoan|cash/.test(kn) ? 'hoan' : /giam|discount|voucher/.test(kn) ? 'giam' : /diem|point|dam/.test(kn) ? 'diem' : /gop/.test(kn) ? 'tragop' : 'khac';
     const where = String(p[1] || '').split(/,/).map(x => x.trim()).filter(Boolean), cats = [], kw = [];
     where.forEach(w => { const c = CATS.find(x => norm(x.n) === norm(w) || x.id === norm(w)); if (c) cats.push(c.id); else kw.push(w); });
-    const cap = parseMoney(p[4]), min = parseMoney(p[5]), to = parseDate(p[6] || '');
-    ok.push(Object.assign({ id: 'b' + uid(), title: p[0], kw: kw.join(', '), cats, kind, cap: cap > 0 ? cap : 0, min: min > 0 ? min : 0, to: to || '', note: p[7] || '' }, parseLevel(p[3])));
+    const isCycle = /ky/.test(norm(p[5] || '')), cap = parseMoney(p[4]), min = parseMoney(String(p[5] || '').replace(/^\s*(kỳ|ky|cả kỳ|ca ky)\s*/i, '')), to = parseDate(p[6] || '');
+    ok.push(Object.assign({ id: 'b' + uid(), title: p[0], kw: kw.join(', '), cats, kind, cap: cap > 0 ? cap : 0, min: !isCycle && min > 0 ? min : 0, cycleMin: isCycle && min > 0 ? min : 0, to: to || '', note: p.slice(7).join(' | ') || '' }, parseLevel(p[3])));
   });
   return { ok, bad };
 }
@@ -601,7 +603,7 @@ function pasteBenSheet(cid) {
   openSheet(`${shead('Dán danh sách ưu đãi')}
     <p class="sub">Vào thẻ <b>${esc(cardLabel(c))}</b>. Mỗi dòng một ưu đãi:</p>
     <div class="box" style="font-size:15px"><b>tên | áp dụng ở | loại | mức | tối đa/kỳ | chi tối thiểu | hạn đến | ghi chú</b><br>Hoàn tiền online | shopee, lazada, tiki | hoàn | 10% | 300k | 0 | 31/12/2026<br>Hoàn mọi chi tiêu | tất cả | hoàn | 0,3% | | |<br>Trả góp 0% | Mua sắm | trả góp | | | 3tr | | kỳ hạn 6 tháng</div>
-    <p class="mini">Loại: hoàn, giảm, điểm, trả góp, khác. "Áp dụng ở" ghi tên cửa hàng hoặc tên danh mục (Ăn uống, Du lịch…).</p>
+    <p class="mini">Loại: hoàn, giảm, điểm, trả góp, khác. "Áp dụng ở" ghi tên cửa hàng hoặc tên danh mục (Ăn uống, Du lịch…). Điều kiện tổng chi cả kỳ ghi "kỳ 4tr" ở cột chi tối thiểu.</p>
     <textarea class="in" id="pb-text" placeholder="Dán vào đây…" style="margin-top:8px"></textarea><p class="hint" id="pb-hint"></p>
     <label class="switch"><span>Xoá ưu đãi cũ của thẻ này trước khi dán</span><input type="checkbox" id="pb-replace"></label>
     <button class="btn block" style="margin-top:12px" data-act="pasteBenSave" data-card="${esc(cid)}">Lưu ưu đãi</button>`);
@@ -616,18 +618,20 @@ function advise(q, amount, extraCats) {
     let best = null;
     (c.benefits || []).filter(benValid).forEach(b => {
       const how = benMatch(b, qn, cats); if (!how) return;
-      if (b.kind === 'tragop' || b.kind === 'khac') { if (how !== 'all' || b.kind === 'khac') perks.push(b); return; }
-      let value = 0, rate = +b.rate || 0, capLeft = Infinity, short = false;
+      if (b.kind === 'tragop' || b.kind === 'khac') { if (how !== 'all') perks.push(b); return; }
+      let value = 0, rate = +b.rate || 0, capLeft = Infinity, short = false, cyc = +b.cycleMin && st.cycleSpend + (amount > 0 ? amount : 0) < +b.cycleMin;
       if (+b.cap) capLeft = Math.max(0, +b.cap - benEarned(c, b, cur, all));
       if (amount > 0) { if (+b.min && amount < +b.min) short = true; else value = Math.min(benRaw(b, amount), capLeft); }
-      const sc = amount > 0 ? value + (how === 'all' ? 0 : 0.5) : (capLeft > 0 ? (rate || (+b.fixed ? 1 : 0)) : 0) + (how === 'all' ? 0 : 0.01);
-      if (!best || sc > best.sc) best = { b, how, value, capLeft, short, sc };
+      let sc = amount > 0 ? value + (how === 'all' ? 0 : 0.5) : (capLeft > 0 ? (rate || (+b.fixed ? 1 : 0)) : 0) + (how === 'all' ? 0 : 0.01);
+      if (cyc) sc *= 0.5;
+      if (!best || sc > best.sc) best = { b, how, value, capLeft, short, sc, cyc };
     });
     if (best) {
       const b = best.b, lv = benLevel(b);
       notes.push(`${BK[b.kind].e} ${b.title || BK[b.kind].n}${lv ? ' ' + lv : ''}${best.how === 'all' ? ' (mọi chi tiêu)' : ''}`);
       if (best.capLeft !== Infinity) notes.push(best.capLeft > 0 ? `Còn khoảng ${vnd(best.capLeft)} ưu đãi trong kỳ này` : 'Đã hết hạn mức ưu đãi kỳ này');
       if (best.short) warns.push(`Cần chi từ ${vnd(b.min)} mới được ưu đãi`);
+      if (best.cyc) warns.push(`Cần tổng chi kỳ này từ ${vndS(b.cycleMin)} mới được hoàn (đang ${vndS(st.cycleSpend)})`);
       if (b.note) notes.push(b.note);
     } else if (!(c.benefits || []).length) warns.push('Chưa nhập ưu đãi cho thẻ này');
     else notes.push('Không có ưu đãi khớp với món này');
@@ -861,22 +865,22 @@ const A = {
   bcat: d => { const i = benF.cats.indexOf(d.c); if (i >= 0) benF.cats.splice(i, 1); else benF.cats.push(d.c); benForm.redraw(); },
   saveBen: () => {
     benForm.keep(); const c = cardById(benF.cid); if (!c) return;
-    const lv = parseLevel(benF.level), cap = parseMoney(benF.cap), min = parseMoney(benF.min);
+    const lv = parseLevel(benF.level), cap = parseMoney(benF.cap), min = parseMoney(benF.min), cmin = parseMoney(benF.cmin);
     if (['hoan', 'giam', 'diem'].includes(benF.kind) && !lv.rate && !lv.fixed) return toast('Nhập mức ưu đãi, ví dụ 10% hoặc 50k');
-    const b = { id: benF.bid || 'b' + uid(), title: (benF.title || '').trim() || BK[benF.kind].n, kind: benF.kind, kw: (benF.kw || '').trim(), cats: benF.cats.slice(), rate: lv.rate || 0, fixed: lv.fixed || 0, cap: cap > 0 ? cap : 0, min: min > 0 ? min : 0, to: benF.to || '', note: (benF.note || '').trim() };
+    const b = { id: benF.bid || 'b' + uid(), title: (benF.title || '').trim() || BK[benF.kind].n, kind: benF.kind, kw: (benF.kw || '').trim(), cats: benF.cats.slice(), rate: lv.rate || 0, fixed: lv.fixed || 0, cap: cap > 0 ? cap : 0, min: min > 0 ? min : 0, cycleMin: cmin > 0 ? cmin : 0, to: benF.to || '', note: (benF.note || '').trim() };
     const list = (c.benefits || []).filter(x => x.id !== b.id); list.push(b);
-    put(benF.cid, 'card', Object.assign({}, S.docs[benF.cid].data, { benefits: list })); benefitSheet(benF.cid); toast('Đã lưu ưu đãi');
+    put(benF.cid, 'card', Object.assign({}, S.docs[benF.cid].data, { benefits: list })); rerender(); benefitSheet(benF.cid); toast('Đã lưu ưu đãi');
   },
-  delBen: () => { const c = cardById(benF.cid), prev = c.benefits || []; put(benF.cid, 'card', Object.assign({}, S.docs[benF.cid].data, { benefits: prev.filter(x => x.id !== benF.bid) })); benefitSheet(benF.cid); toast('Đã xoá ưu đãi', () => { put(benF.cid, 'card', Object.assign({}, S.docs[benF.cid].data, { benefits: prev })); benefitSheet(benF.cid); }); },
+  delBen: () => { const c = cardById(benF.cid), prev = c.benefits || []; put(benF.cid, 'card', Object.assign({}, S.docs[benF.cid].data, { benefits: prev.filter(x => x.id !== benF.bid) })); rerender(); benefitSheet(benF.cid); toast('Đã xoá ưu đãi', () => { put(benF.cid, 'card', Object.assign({}, S.docs[benF.cid].data, { benefits: prev })); benefitSheet(benF.cid); }); },
   pasteBen: d => pasteBenSheet(d.card),
   pasteBenSave: d => {
     const r = parseBenLines($('#pb-text').value); if (!r.ok.length) return toast('Chưa đọc được dòng nào, xem lại mẫu nhé');
     const c = cardById(d.card), list = $('#pb-replace').checked ? [] : (c.benefits || []).slice();
     r.ok.forEach(b => { if (!list.some(x => norm(x.title) === norm(b.title) && x.kind === b.kind)) list.push(b); });
-    put(d.card, 'card', Object.assign({}, S.docs[d.card].data, { benefits: list })); benefitSheet(d.card);
+    put(d.card, 'card', Object.assign({}, S.docs[d.card].data, { benefits: list })); rerender(); benefitSheet(d.card);
     toast(`Đã lưu ${r.ok.length} ưu đãi${r.bad.length ? `, ${r.bad.length} dòng chưa hiểu` : ''}`);
   },
-  saveBenInfo: d => { const fee = parseMoney($('#b-fee').value); put(d.card, 'card', Object.assign({}, S.docs[d.card].data, { annualFee: fee > 0 ? fee : 0, perkNote: $('#b-note').value.trim() })); toast('Đã lưu'); benefitSheet(d.card); },
+  saveBenInfo: d => { const fee = parseMoney($('#b-fee').value); put(d.card, 'card', Object.assign({}, S.docs[d.card].data, { annualFee: fee > 0 ? fee : 0, perkNote: $('#b-note').value.trim() })); toast('Đã lưu'); rerender(); benefitSheet(d.card); },
 };
 
 document.addEventListener('click', e => {
