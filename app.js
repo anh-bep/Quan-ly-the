@@ -65,11 +65,12 @@ function setSettings(p) { put('setting:main', 'setting', Object.assign(settings(
 const TYPES = { chi: 'Chi tiêu', tt: 'Thanh toán', hoan: 'Hoàn tiền', phi: 'Phí / lãi' };
 const TYPE_EMOJI = { chi: '💳', tt: '💸', hoan: '🎉', phi: '⚠️' };
 const CATS = [
-  { id: 'an', n: 'Ăn uống', e: '🍜' }, { id: 'mua', n: 'Mua sắm', e: '🛍️' }, { id: 'online', n: 'Mua online', e: '🛒' },
+  { id: 'an', n: 'Ăn uống', e: '🍜' }, { id: 'mua', n: 'Mua sắm', e: '🛍️' }, { id: 'sieuthi', n: 'Siêu thị', e: '🧺' }, { id: 'thoitrang', n: 'Thời trang', e: '👗' }, { id: 'online', n: 'Mua online', e: '🛒' },
   { id: 'dilai', n: 'Đi lại', e: '🚕' }, { id: 'hoadon', n: 'Hoá đơn', e: '🧾' }, { id: 'giaitri', n: 'Giải trí', e: '🎬' },
   { id: 'suckhoe', n: 'Sức khoẻ', e: '💊' }, { id: 'dulich', n: 'Du lịch', e: '✈️' }, { id: 'nuocngoai', n: 'Nước ngoài', e: '🌏' },
   { id: 'hoc', n: 'Học tập', e: '📚' }, { id: 'khac', n: 'Khác', e: '🎁' }];
 const CAT = Object.fromEntries(CATS.map(c => [c.id, c]));
+const CAT_PARENT = { sieuthi: 'mua', thoitrang: 'mua', online: 'mua' }; // ưu đãi ghi "Mua sắm" chung vẫn khớp, nhưng kém ưu tiên hơn ưu đãi đúng nhóm
 const BANKS = window.THEXINH_BANKS || [];
 const BANKID = Object.fromEntries(BANKS.map(b => [b.id, b]));
 const bankOf = c => { if (!c) return null; if (c.bankId && BANKID[c.bankId]) return BANKID[c.bankId]; const n = norm(c.bank || ''); return n ? BANKS.find(b => norm(b.n) === n || norm(b.n).split(' (')[0] === n) || null : null; };
@@ -637,25 +638,37 @@ const BK = { hoan: { n: 'Hoàn tiền', e: '💰' }, giam: { n: 'Giảm giá', e
 function detectCats(q) {
   const qn = ' ' + norm(q) + ' ', found = new Set();
   Object.entries({ online: ['shopee', 'lazada', 'tiki', 'tiktok', 'sendo', 'amazon', 'taobao', 'online'], an: ['an', 'uong', 'nha hang', 'cafe', 'ca phe', 'highlands', 'starbucks', 'phuc long', 'katinat', 'tra sua', 'kfc', 'lotteria', 'jollibee', 'pizza', 'grabfood', 'shopeefood', 'baemin', 'buffet', 'lau'],
-      dilai: ['grab', 'be', 'xanh sm', 'taxi', 'gojek', 'xang', 'petrolimex', 'gui xe'], mua: ['sieu thi', 'winmart', 'coopmart', 'aeon', 'lotte mart', 'bach hoa xanh', 'quan ao', 'uniqlo', 'zara', 'my pham', 'guardian', 'hasaki', 'dien may', 'the gioi di dong', 'cellphones', 'mua sam', 'do dung'],
+      dilai: ['grab', 'be', 'xanh sm', 'taxi', 'gojek', 'xang', 'petrolimex', 'gui xe'], sieuthi: ['sieu thi', 'winmart', 'coopmart', 'co.opmart', 'aeon', 'lotte mart', 'bach hoa xanh', 'familymart', 'go!', 'big c', '7-eleven', 'circle k', 'gs25', 'fujimart', 'mm mega', 'emart', 'cua hang tien loi', 'di cho'],
+      thoitrang: ['thoi trang', 'quan ao', 'giay', 'tui xach', 'phu kien', 'uniqlo', 'zara', 'h&m', 'my pham', 'guardian', 'hasaki', 'sephora'],
+      mua: ['dien may', 'the gioi di dong', 'cellphones', 'mua sam', 'do dung', 'noi that', 'ikea'],
       hoadon: ['hoa don', 'tien dien', 'tien nuoc', 'internet', 'wifi', 'cuoc', 'viettel', 'vnpt', 'mobifone', 'bao hiem'], giaitri: ['cgv', 'lotte cinema', 'galaxy', 'xem phim', 'netflix', 'spotify', 'youtube', 'game', 'steam', 'karaoke'],
       suckhoe: ['benh vien', 'phong kham', 'thuoc', 'pharmacity', 'long chau', 'nha khoa', 'spa', 'gym'], dulich: ['ve may bay', 'vietjet', 'vietnam airlines', 'bamboo', 'khach san', 'resort', 'agoda', 'booking', 'traveloka', 'klook', 'du lich', 'tour'],
       nuocngoai: ['nuoc ngoai', 'quoc te', 'usd', 'ngoai te', 'nhat', 'han quoc', 'thai lan', 'singapore', 'chau au', 'trung quoc', 'du hoc'], hoc: ['hoc phi', 'khoa hoc', 'sach', 'fahasa', 'ielts'] }).forEach(([c, phrases]) => {
     if (phrases.some(p => qn.includes(' ' + p + ' ') || (p.length > 4 && qn.includes(p)))) found.add(c);
   });
-  if (found.has('online')) found.add('mua');
   return [...found];
 }
 const kwList = b => String(b.kw || '').split(/[,;\n]/).map(norm).filter(Boolean);
 const benValid = b => !b.to || b.to >= today();
 /* Ưu đãi có áp dụng cho món định mua không: 'all' (mọi chi tiêu) | 'kw' (đúng nơi) | 'cat' (đúng danh mục) | null */
+/* Độ khớp: 'kw' (đúng tên nơi mua) > 'cat' (đúng nhóm) > 'parent' (nhóm cha, vd "Mua sắm" chung) > 'all' (mọi chi tiêu) */
+const HOW_RANK = { kw: 4, cat: 3, parent: 2, all: 1 };
+const ALLKW = ['tat ca', '*', 'moi chi tieu'];
 function benMatch(b, qn, cats) {
-  const kws = kwList(b), bc = b.cats || [];
-  if (kws.some(k => k === 'tat ca' || k === '*' || k === 'moi chi tieu')) return 'all';
-  if (!kws.length && !bc.length) return 'all';
+  const kall = kwList(b), kws = kall.filter(k => !ALLKW.includes(k)), bc = b.cats || [], isAll = kall.some(k => ALLKW.includes(k)) || (!kws.length && !bc.length);
   if (kws.some(k => qn.includes(k))) return 'kw';
   if (bc.some(x => cats.includes(x))) return 'cat';
-  return null;
+  if (bc.some(x => cats.some(c => CAT_PARENT[c] === x))) return 'parent';
+  return isAll ? 'all' : null;
+}
+/* Ưu đãi đã nhận trong kỳ của cả thẻ: mỗi giao dịch chỉ tính theo 1 ưu đãi khớp nhất */
+function cardEarned(c, cur, all) {
+  const bs = (c.benefits || []).filter(b => benValid(b) && ['hoan', 'giam', 'diem'].includes(b.kind));
+  return (all || txs()).filter(t => t.card === c.id && t.type === 'chi' && stmtIdx(c, t.date) === cur).reduce((s, t) => {
+    const qn = norm(t.note + (t.mcc ? ' mcc ' + t.mcc : '')); let best = null;
+    bs.forEach(b => { const h = benMatch(b, qn, [t.cat]); if (!h || (+b.min && +t.amount < +b.min)) return; const v = benRaw(b, +t.amount || 0), r = HOW_RANK[h]; if (!best || r > best.r || (r === best.r && v > best.v)) best = { r, v }; });
+    return s + (best ? best.v : 0);
+  }, 0);
 }
 const benRaw = (b, amt) => (b.kind === 'hoan' || b.kind === 'diem' || b.kind === 'giam') ? (+b.rate ? amt * b.rate / 100 : (+b.fixed || 0)) : 0;
 function benEarned(c, b, cur, all) { // đã "ăn" ưu đãi này bao nhiêu trong kỳ hiện tại (ước tính từ giao dịch đã ghi)
@@ -674,12 +687,14 @@ function benefitSheet(cid, intro) {
     const bs = (c.benefits || []).slice().sort((a, b) => benValid(b) - benValid(a)), m = M(c.mascot);
     return `${shead(intro ? 'Đã thêm thẻ 🎉' : 'Ưu đãi thẻ')}
       ${intro ? `<div class="box" style="margin:0 0 12px;background:var(--pinkL)"><b>Bước tiếp: nhập ưu đãi của thẻ</b><p class="sub">Có ưu đãi thì nút 🔍 "Nên quẹt thẻ nào?" mới gợi ý đúng. Gửi Claude tên thẻ để tra ưu đãi rồi bấm "Dán danh sách", hoặc thêm tay. Có thể làm sau trong trang thẻ.</p></div>` : ''}
-      <div class="card hello full" style="background:${m.card}">${mas(m.id)}<div style="flex:1;min-width:0"><h3>${esc(cardLabel(c))}</h3><p>${esc(c.bank || '')}${c.annualFee ? ' · phí thường niên ' + vnd(c.annualFee) : ''}</p></div></div>
+      <div class="card hello full" style="background:${m.card}">${mas(m.id)}<div style="flex:1;min-width:0"><h3>${esc(cardLabel(c))}</h3><p>${esc(c.bank || '')}${c.annualFee ? ' · phí thường niên ' + vnd(c.annualFee) : ''}${c.sharedCap ? ' · trần chung ' + vndS(c.sharedCap) + '/kỳ' : ''}</p></div></div>
       ${bs.length ? bs.map(b => `<button type="button" class="ben ${benValid(b) ? '' : 'old'}" data-act="editBen" data-card="${esc(cid)}" data-id="${esc(b.id)}">
         <span class="be">${BK[b.kind] ? BK[b.kind].e : '✨'}</span><span class="grow"><b>${esc(b.title || BK[b.kind].n)}</b>${benLevel(b) ? ` <span class="pill" style="font-size:15px">${benLevel(b)}</span>` : ''}<br><span class="t2">${esc(benText(b))}</span>${b.note ? `<br><span class="t2">${esc(b.note)}</span>` : ''}${benValid(b) ? '' : '<br><span class="pill bad" style="font-size:14px">Đã hết hạn</span>'}</span></button>`).join('')
         : `<div class="empty"><p>Chưa có ưu đãi nào. Thêm tay, hoặc nhờ Claude tra ưu đãi của thẻ rồi dán vào.</p></div>`}
       <div class="btns"><button class="btn" data-act="addBen" data-card="${esc(cid)}">Thêm ưu đãi</button><button class="btn sec" data-act="pasteBen" data-card="${esc(cid)}">Dán danh sách</button></div>
       <div class="box"><h3>Thông tin chung</h3>
+        <label class="f" for="b-scap">Trần ưu đãi chung cả thẻ, mỗi kỳ (không bắt buộc)</label><input class="in" id="b-scap" inputmode="decimal" data-money="h-bscap" placeholder="1tr" value="${esc(moneyIn(c.sharedCap))}"><p class="hint" id="h-bscap"></p>
+        <p class="mini" style="margin:0 4px 6px">Dùng khi ngân hàng giới hạn tổng tiền hoàn/điểm của cả thẻ, ví dụ Techcombank Spark tối đa 500k–1tr điểm/tháng cho mọi lĩnh vực cộng lại.</p>
         <label class="f" for="b-fee">Phí thường niên</label><input class="in" id="b-fee" inputmode="decimal" data-money="h-bfee" value="${esc(moneyIn(c.annualFee))}" placeholder="0"><p class="hint" id="h-bfee"></p>
         <label class="f" for="b-note">Ghi chú (điều kiện miễn phí, phòng chờ sân bay…)</label><textarea class="in" id="b-note" style="min-height:90px">${esc(c.perkNote || '')}</textarea>
         <button class="btn sec block" style="margin-top:10px" data-act="saveBenInfo" data-card="${esc(cid)}">Lưu thông tin</button></div>`;
@@ -715,6 +730,7 @@ function parseBenLines(text) {
   const ok = [], bad = [];
   text.split(/\n+/).map(x => x.trim()).filter(Boolean).forEach(line => {
     if (/^tên\s*(ưu đãi)?\s*[|;]/i.test(line)) return;
+    if (/^tran chung/.test(norm(line))) { const v = parseMoney(line.split(/\s*[|;\t]\s*/)[1]); if (v > 0) parseBenLines.sharedCap = v; return; }
     const p = line.split(/\s*[|;\t]\s*/); if (p.length < 3 || !p[0]) return bad.push(line);
     const kn = norm(p[2]); const kind = /hoan|cash/.test(kn) ? 'hoan' : /giam|discount|voucher/.test(kn) ? 'giam' : /diem|point|dam/.test(kn) ? 'diem' : /gop/.test(kn) ? 'tragop' : 'khac';
     const where = String(p[1] || '').split(/,/).map(x => x.trim()).filter(Boolean), cats = [], kw = [];
@@ -742,20 +758,24 @@ function advise(q, amount, extraCats) {
   const res = cards().map(c => {
     const st = cardState(c, all), cur = stmtIdx(c, T), due = dueKey(c, cur), free = diffDays(T, due), notes = [], warns = [], perks = [];
     let best = null;
+    const shared = +c.sharedCap ? Math.max(0, +c.sharedCap - cardEarned(c, cur, all)) : Infinity;
     (c.benefits || []).filter(benValid).forEach(b => {
       const how = benMatch(b, qn, cats); if (!how) return;
       if (b.kind === 'tragop' || b.kind === 'khac') { if (how !== 'all') perks.push(b); return; }
       let value = 0, rate = +b.rate || 0, capLeft = Infinity, short = false, cyc = +b.cycleMin && st.cycleSpend + (amount > 0 ? amount : 0) < +b.cycleMin;
       if (+b.cap) capLeft = Math.max(0, +b.cap - benEarned(c, b, cur, all));
+      capLeft = Math.min(capLeft, shared);
       if (amount > 0) { if (+b.min && amount < +b.min) short = true; else value = Math.min(benRaw(b, amount), capLeft); }
       let sc = amount > 0 ? value + (how === 'all' ? 0 : 0.5) : (capLeft > 0 ? (rate || (+b.fixed ? 1 : 0)) : 0) + (how === 'all' ? 0 : 0.01);
       if (cyc) sc *= 0.5;
-      if (!best || sc > best.sc) best = { b, how, value, capLeft, short, sc, cyc };
+      const rk = HOW_RANK[how];
+      if (!best || rk > best.rk || (rk === best.rk && sc > best.sc)) best = { b, how, value, capLeft, short, sc, cyc, rk };
     });
     if (best) {
       const b = best.b, lv = benLevel(b);
       notes.push(`${BK[b.kind].e} ${b.title || BK[b.kind].n}${lv ? ' ' + lv : ''}${best.how === 'all' ? ' (mọi chi tiêu)' : ''}`);
-      if (best.capLeft !== Infinity) notes.push(best.capLeft > 0 ? `Còn khoảng ${vnd(best.capLeft)} ưu đãi trong kỳ này` : 'Đã hết hạn mức ưu đãi kỳ này');
+      if (best.capLeft !== Infinity) notes.push(best.capLeft > 0 ? `Còn khoảng ${vnd(best.capLeft)} ưu đãi trong kỳ này${shared !== Infinity && best.capLeft === shared ? ' (trần chung cả thẻ)' : ''}` : 'Đã hết hạn mức ưu đãi kỳ này');
+      if (best.how === 'parent') notes.push('Khớp chung nhóm Mua sắm, kiểm tra lại điều kiện ưu đãi');
       if (best.short) warns.push(`Cần chi từ ${vnd(b.min)} mới được ưu đãi`);
       if (best.cyc) warns.push(`Cần tổng chi kỳ này từ ${vndS(b.cycleMin)} mới được hoàn (đang ${vndS(st.cycleSpend)})`);
       if (b.note) notes.push(b.note);
@@ -1128,13 +1148,14 @@ const A = {
   delBen: () => { const c = cardById(benF.cid), prev = c.benefits || []; put(benF.cid, 'card', Object.assign({}, S.docs[benF.cid].data, { benefits: prev.filter(x => x.id !== benF.bid) })); rerender(); benefitSheet(benF.cid); toast('Đã xoá ưu đãi', () => { put(benF.cid, 'card', Object.assign({}, S.docs[benF.cid].data, { benefits: prev })); benefitSheet(benF.cid); }); },
   pasteBen: d => pasteBenSheet(d.card),
   pasteBenSave: d => {
-    const r = parseBenLines($('#pb-text').value); if (!r.ok.length) return toast('Chưa đọc được dòng nào, xem lại mẫu nhé');
+    parseBenLines.sharedCap = 0; const r = parseBenLines($('#pb-text').value); if (!r.ok.length && !parseBenLines.sharedCap) return toast('Chưa đọc được dòng nào, xem lại mẫu nhé');
+    if (parseBenLines.sharedCap) put(d.card, 'card', Object.assign({}, S.docs[d.card].data, { sharedCap: parseBenLines.sharedCap }));
     const c = cardById(d.card), list = $('#pb-replace').checked ? [] : (c.benefits || []).slice();
     r.ok.forEach(b => { if (!list.some(x => norm(x.title) === norm(b.title) && x.kind === b.kind)) list.push(b); });
     put(d.card, 'card', Object.assign({}, S.docs[d.card].data, { benefits: list })); rerender(); benefitSheet(d.card);
     toast(`Đã lưu ${r.ok.length} ưu đãi${r.bad.length ? `, ${r.bad.length} dòng chưa hiểu` : ''}`);
   },
-  saveBenInfo: d => { const fee = parseMoney($('#b-fee').value); put(d.card, 'card', Object.assign({}, S.docs[d.card].data, { annualFee: fee > 0 ? fee : 0, perkNote: $('#b-note').value.trim() })); toast('Đã lưu'); rerender(); benefitSheet(d.card); },
+  saveBenInfo: d => { const fee = parseMoney($('#b-fee').value), sc = parseMoney($('#b-scap').value); put(d.card, 'card', Object.assign({}, S.docs[d.card].data, { sharedCap: sc > 0 ? sc : 0, annualFee: fee > 0 ? fee : 0, perkNote: $('#b-note').value.trim() })); toast('Đã lưu'); rerender(); benefitSheet(d.card); },
 };
 
 document.addEventListener('click', e => {
