@@ -24,7 +24,10 @@ const ymOf = k => { const d = pkey(k); return d.getFullYear() * 12 + d.getMonth(
 const ymKey = (ym, day) => `${Math.floor(ym / 12)}-${pad(ym % 12 + 1)}-${pad(Math.min(day, daysIn(ym)))}`;
 const monthLabel = ym => `Tháng ${ym % 12 + 1}/${Math.floor(ym / 12)}`;
 
-const vnd = n => (n < 0 ? '−' : '') + String(Math.round(Math.abs(n || 0))).replace(/\B(?=(\d{3})+(?!\d))/g, '.') + 'đ';
+const NF = new Intl.NumberFormat('de-DE', { maximumFractionDigits: 0 }); // nhóm 3 số bằng dấu chấm, không bao giờ ra dạng 1e+21
+const fmtInt = n => NF.format(Math.round(Math.abs(+n || 0)));
+const vnd = n => (n < 0 ? '−' : '') + fmtInt(n) + 'đ';
+const MONEY_MAX = 999e12; // tối đa 999 nghìn tỷ
 function parseMoney(s) {
   let t = String(s ?? '').toLowerCase().replace(/\s|đ|₫|vnd|vnđ/g, '').replace(/^[+-]/, '');
   if (!t) return NaN;
@@ -33,11 +36,25 @@ function parseMoney(s) {
   m = t.match(/^(\d+(?:[.,]\d+)?)(k|nghìn|ngàn|ngan|nghin)$/);
   if (m) return Math.round(parseFloat(m[1].replace(',', '.')) * 1000);
   if (!/^[\d.,]+$/.test(t)) return NaN;
+  if (t.replace(/\D/g, '').length > 15) return NaN;
   if (/^\d{1,3}([.,]\d{3})+[.,]\d{1,2}$/.test(t) || /^\d{4,}[.,]\d{1,2}$/.test(t)) t = t.replace(/[.,]\d{1,2}$/, ''); // bỏ phần lẻ ",00" / ".00"
   return parseInt(t.replace(/[.,]/g, ''), 10);
 }
 const vndS = n => { const a = Math.abs(+n || 0); if (a >= 1e9) return (Math.round(a / 1e8) / 10).toString().replace('.', ',') + ' tỷ'; if (a >= 1e6) return (Math.round(a / 1e5) / 10).toString().replace('.', ',') + 'tr'; return vnd(a); };
-const moneyIn = v => (v ? String(v).replace(/\B(?=(\d{3})+(?!\d))/g, '.') : '');
+const moneyIn = v => (+v ? fmtInt(v) : '');
+const grpDigits = d => d.replace(/^0+(?=\d)/, '').replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+/* Ô nhập tiền: tự chèn dấu chấm mỗi 3 số khi gõ, giữ đúng vị trí con trỏ */
+function liveMoney(el, ev) {
+  const v = el.value;
+  if (/^\s*[-+−]/.test(v) || (ev && ev.inputType === 'insertFromPaste')) { const n = parseMoney(v); if (!isNaN(n)) { el.value = moneyIn(n); return; } }
+  if (!/^[\d.,\s]*$/.test(v)) return; // đang gõ kiểu 150k, 1tr5: đổi khi rời ô
+  const pos = el.selectionStart == null ? v.length : el.selectionStart, before = v.slice(0, pos).replace(/\D/g, '').length;
+  const digits = v.replace(/\D/g, '').slice(0, 15), out = grpDigits(digits);
+  if (out === v) return;
+  el.value = out;
+  let i = 0, seen = 0; while (i < out.length && seen < Math.min(before, digits.length)) { if (/\d/.test(out[i])) seen++; i++; }
+  try { el.setSelectionRange(i, i); } catch (e) {}
+}
 
 /* ================= LƯU TRỮ TRÊN MÁY ================= */
 let S = load();
@@ -686,7 +703,7 @@ function benBoxHTML(c) {
     ${x.rows.map(r => { const ok = !r.cmin || x.cycleSpend >= r.cmin; return `<div style="margin:8px 0">
       <div class="kv"><span>${BK[r.b.kind].e} ${esc(r.b.title || BK[r.b.kind].n)}</span><b>${vnd(r.earned)}${r.cap ? ' / ' + vndS(r.cap) : ''}</b></div>
       ${r.cap ? bar(r.earned, r.cap) : ''}
-      <p class="mini" style="margin:2px 0 0">Đã chi ${vnd(r.spend)}${r.cap ? ` · còn ${r.earned >= r.cap ? '0đ, đã chạm trần' : 'được hoàn thêm ' + vnd(r.cap - r.earned) + ' (≈ chi thêm ' + vndS((r.cap - r.earned) / ((+r.b.rate || 0) / 100 || 1)) + ')'}` : ''}${r.lost > 0 ? ` · vượt trần ${vnd(r.lost)} không được hoàn` : ''}</p>
+      <p class="mini" style="margin:2px 0 0">Đã chi ${vnd(r.spend)}${r.cap ? ` · còn ${r.earned >= r.cap ? '0đ, đã chạm trần' : 'được hoàn thêm ' + vnd(r.cap - r.earned) + (+r.b.rate ? ' (≈ chi thêm ' + vndS((r.cap - r.earned) / (r.b.rate / 100)) + ')' : '')}` : ''}${r.lost > 0 ? ` · vượt trần ${vnd(r.lost)} không được hoàn` : ''}</p>
       ${ok ? '' : `<p class="mini" style="margin:2px 0 0;color:var(--bad)">⚠️ Cần tổng chi cả kỳ từ ${vndS(r.cmin)} (đang ${vndS(x.cycleSpend)}, thiếu ${vndS(r.cmin - x.cycleSpend)}) mới được hoàn</p>`}</div>`; }).join('')}
     ${x.shared ? `<div class="kv" style="margin-top:6px"><span>Tổng cả thẻ (trần chung ${vndS(x.shared)})</span><b>${vnd(x.total)}</b></div>${bar(x.total, x.shared)}` : `<div class="kv" style="margin-top:6px"><span>Tổng ước tính</span><b>${vnd(x.total)}</b></div>`}
   </div>`;
@@ -742,9 +759,9 @@ function benForm(cid, bid) {
     <label class="f" for="bf-kw">Áp dụng ở đâu (từ khoá, cách nhau dấu phẩy)</label><input class="in" id="bf-kw" placeholder="shopee, lazada, tiki" value="${esc(benF.kw != null ? benF.kw : b ? b.kw : '')}">
     <p class="hint">Để trống từ khoá và danh mục = áp dụng cho mọi chi tiêu.</p>
     <label class="f">Hoặc theo danh mục</label><div class="catg">${CATS.map(x => `<button type="button" class="${benF.cats.includes(x.id) ? 'on' : ''}" data-act="bcat" data-c="${x.id}">${x.e} ${x.n}</button>`).join('')}</div>
-    ${['hoan', 'giam', 'diem'].includes(benF.kind) ? `<div class="two"><div><label class="f" for="bf-cap">Tối đa mỗi kỳ</label><input class="in" id="bf-cap" inputmode="decimal" placeholder="300k" value="${esc(benF.cap != null ? benF.cap : b && b.cap ? moneyIn(b.cap) : '')}"></div>
-      <div><label class="f" for="bf-min">Tối thiểu/giao dịch</label><input class="in" id="bf-min" inputmode="decimal" placeholder="0" value="${esc(benF.min != null ? benF.min : b && b.min ? moneyIn(b.min) : '')}"></div></div>
-      <label class="f" for="bf-cmin">Tổng chi tối thiểu cả kỳ sao kê</label><input class="in" id="bf-cmin" inputmode="decimal" placeholder="Ví dụ 4tr" value="${esc(benF.cmin != null ? benF.cmin : b && b.cycleMin ? moneyIn(b.cycleMin) : '')}">` : ''}
+    ${['hoan', 'giam', 'diem'].includes(benF.kind) ? `<div class="two"><div><label class="f" for="bf-cap">Tối đa mỗi kỳ</label><input class="in" id="bf-cap" data-money="" inputmode="decimal" placeholder="300k" value="${esc(benF.cap != null ? benF.cap : b && b.cap ? moneyIn(b.cap) : '')}"></div>
+      <div><label class="f" for="bf-min">Tối thiểu/giao dịch</label><input class="in" id="bf-min" data-money="" inputmode="decimal" placeholder="0" value="${esc(benF.min != null ? benF.min : b && b.min ? moneyIn(b.min) : '')}"></div></div>
+      <label class="f" for="bf-cmin">Tổng chi tối thiểu cả kỳ sao kê</label><input class="in" id="bf-cmin" data-money="" inputmode="decimal" placeholder="Ví dụ 4tr" value="${esc(benF.cmin != null ? benF.cmin : b && b.cycleMin ? moneyIn(b.cycleMin) : '')}">` : ''}
     <label class="f" for="bf-to">Hạn ưu đãi (bỏ trống nếu không hạn)</label><input class="in" id="bf-to" type="date" value="${esc(benF.to != null ? benF.to : b ? b.to || '' : '')}">
     <label class="f" for="bf-note">Ghi chú</label><input class="in" id="bf-note" placeholder="Thứ 6 hằng tuần, nhập mã…" value="${esc(benF.note != null ? benF.note : b ? b.note || '' : '')}">
     <button class="btn block" style="margin-top:16px" data-act="saveBen">${b ? 'Lưu ưu đãi' : 'Thêm ưu đãi'}</button>
@@ -872,7 +889,7 @@ function ocrSheet() {
         <div class="ocrtop"><input type="checkbox" ${r.on ? 'checked' : ''} data-act="ocrTick" data-i="${i}" aria-label="Chọn dòng này">
           <input class="in" data-o="note" data-i="${i}" value="${esc(r.note)}">
           <select class="in" data-o="type" data-i="${i}">${Object.keys(TYPES).map(k => `<option value="${k}" ${r.type === k ? 'selected' : ''}>${TYPES[k]}</option>`).join('')}</select></div>
-        <div class="ocrbot"><input class="in" type="date" data-o="date" data-i="${i}" value="${esc(r.date)}"><input class="in" inputmode="decimal" data-o="amount" data-i="${i}" value="${esc(moneyIn(r.amount))}"></div>
+        <div class="ocrbot"><input class="in" type="date" data-o="date" data-i="${i}" value="${esc(r.date)}"><input class="in" inputmode="decimal" data-money="" data-o="amount" data-i="${i}" value="${esc(moneyIn(r.amount))}"></div>
         <div class="mini" style="margin:4px 2px 0">${r.type === 'chi' ? `${(CAT[r.cat] || CAT.khac).e} ${(CAT[r.cat] || CAT.khac).n}` : TYPE_EMOJI[r.type] + ' ' + TYPES[r.type]}${r.mcc ? ' · MCC ' + esc(r.mcc) : ''}${r.dup ? ' · <b style="color:var(--warn)">đã có trong app</b>' : ''}${r.guessDate ? ' · <b style="color:var(--warn)">kiểm tra lại ngày</b>' : ''}</div></div>`).join('')}
       <button class="btn block" style="margin-top:12px" data-act="ocrSave" ${n ? '' : 'disabled'}>Nhập ${n} giao dịch vào ${esc(cardLabel(cardById(ocr.card)))}</button>` : ''}`;
   };
@@ -1196,6 +1213,7 @@ document.addEventListener('click', e => {
   const f = A[a.dataset.act]; if (f) { e.preventDefault(); f(a.dataset, a); }
 });
 document.addEventListener('input', e => {
+  if (e.target.dataset && e.target.dataset.money != null && e.target.tagName === 'INPUT') liveMoney(e.target, e);
   if (e.target.dataset && e.target.dataset.money) moneyHints();
   if (e.target.id === 'p-text') pasteHint();
   if (['b-lim', 'b-debt', 'b-hold'].includes(e.target.id)) balCheck();
@@ -1210,6 +1228,7 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Enter' && e.target.id === 'f-pass') A.unlock();
 });
 document.addEventListener('change', e => {
+  if (e.target.dataset && e.target.dataset.money != null && e.target.tagName === 'INPUT' && /[a-zà-ỹ]/i.test(e.target.value)) { const n = parseMoney(e.target.value); if (!isNaN(n)) { e.target.value = moneyIn(n); moneyHints(); } }
   if (e.target.id === 'ocr-file') { ocrRun(e.target.files); e.target.value = ''; return; }
   if (e.target.dataset && e.target.dataset.o && ocr.rows) { const r = ocr.rows[+e.target.dataset.i], k = e.target.dataset.o, v = e.target.value; if (k === 'amount') r.amount = parseMoney(v) || 0; else if (k === 'type') { r.type = v; r.cat = guessCat(r); ocrSheet.draw(); } else r[k] = v; return; }
   if (e.target.id !== 'f-import' || !e.target.files[0]) return;
