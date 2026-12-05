@@ -350,7 +350,7 @@ function ccHTML(c, st) {
     <div class="nm">${esc(c.name || c.bank || 'Thẻ của mình')}${c.last4 ? ` <span class="l4">*${esc(c.last4)}</span>` : ''}</div>
     <div class="avail">Còn dùng được <b>${vnd(st.avail)}</b></div>
     <div class="bar" aria-label="Đã dùng ${Math.round(pct)}% hạn mức"><i style="width:${pct}%"></i></div>
-    <div class="foot"><span class="pill glass">HM ${vndS(st.lim)}</span><span class="pill ${pillCls(st.level) || 'glass'}">${esc(st.short)}</span><span class="pill glass">🎁 ${(c.benefits || []).filter(benValid).length ? (c.benefits || []).filter(benValid).length + ' ưu đãi' : 'Chưa có ưu đãi'}</span></div>
+    <div class="foot"><span class="pill glass">HM ${vndS(st.lim)}</span><span class="pill ${pillCls(st.level) || 'glass'}">${esc(st.short)}</span><span class="pill glass">🎁 ${(() => { const n = (c.benefits || []).filter(benValid).length; if (!n) return 'Chưa có ưu đãi'; const x = cycleBenefits(c); return x.total > 0 ? 'Hoàn ~' + vndS(x.total) + ' kỳ này' : n + ' ưu đãi'; })()}</span></div>
   </button>`;
 }
 function renderHome() {
@@ -385,6 +385,7 @@ function cardSheet(id) {
     return `${shead(esc(c.name || c.bank || 'Thẻ'))}
       ${ccHTML(c, st).replace('data-act="card"', 'data-act="editCard"')}
       <button class="btn soft block" style="margin-bottom:14px" data-act="benefits" data-id="${esc(id)}">🎁 Ưu đãi của thẻ (${(c.benefits || []).filter(benValid).length})</button>
+      ${benBoxHTML(c)}
       <div class="stats" style="margin-top:0"><div class="stat"><div class="k">Dư nợ hiện tại</div><div class="v">${vnd(st.posted)}</div></div><div class="stat"><div class="k">${st.SN ? 'Đang phong toả' : 'Trả góp chưa đến kỳ'}</div><div class="v">${vnd(st.SN ? st.hold : st.locked)}</div></div></div>
       <p class="mini" style="margin:6px 4px 0">${st.SN ? `🔄 Theo app ngân hàng ngày ${fmt(st.SN.date)}, cộng giao dịch từ ngày ${fmtS(dkey(new Date(pkey(st.SN.date).getTime() + 864e5)))} trở đi.` : 'Số app tự tính. Nên cập nhật theo app ngân hàng cho khớp.'}</p>
       <button class="btn sec sm block" style="margin-top:8px" data-act="balNew" data-id="${esc(id)}">🔄 Cập nhật số dư theo app ngân hàng</button>
@@ -662,6 +663,34 @@ function benMatch(b, qn, cats) {
   return isAll ? 'all' : null;
 }
 /* Ưu đãi đã nhận trong kỳ của cả thẻ: mỗi giao dịch chỉ tính theo 1 ưu đãi khớp nhất */
+/* Ước tính ưu đãi đã nhận trong kỳ hiện tại, theo từng dòng ưu đãi có giới hạn (mỗi giao dịch tính theo 1 ưu đãi khớp nhất) */
+function cycleBenefits(c, all) {
+  const T = today(), cur = stmtIdx(c, T), bs = (c.benefits || []).filter(b => benValid(b) && ['hoan', 'giam', 'diem'].includes(b.kind));
+  const raw = {}, spend = {}; bs.forEach(b => { raw[b.id] = 0; spend[b.id] = 0; });
+  let cycleSpend = 0;
+  (all || txs()).filter(t => t.card === c.id && (t.type === 'chi' || t.type === 'phi') && stmtIdx(c, t.date) === cur).forEach(t => {
+    cycleSpend += +t.amount || 0; if (t.type !== 'chi') return;
+    const qn = norm(t.note + (t.mcc ? ' mcc ' + t.mcc : '')); let best = null;
+    bs.forEach(b => { const h = benMatch(b, qn, [t.cat]); if (!h || (+b.min && +t.amount < +b.min)) return; const v = benRaw(b, +t.amount || 0), r = HOW_RANK[h]; if (!best || r > best.r || (r === best.r && v > best.v)) best = { r, v, b }; });
+    if (best) { raw[best.b.id] += best.v; spend[best.b.id] += +t.amount || 0; }
+  });
+  const rows = bs.map(b => { const e = +b.cap ? Math.min(raw[b.id], +b.cap) : raw[b.id]; return { b, spend: spend[b.id], earned: e, lost: raw[b.id] - e, cap: +b.cap || 0, cmin: +b.cycleMin || 0 }; }).filter(r => r.cap || r.earned > 0);
+  let total = rows.reduce((s, r) => s + r.earned, 0); const shared = +c.sharedCap || 0; if (shared) total = Math.min(total, shared);
+  const [from, to] = cycleRange(c, cur);
+  return { rows, total, shared, cycleSpend, from, to };
+}
+function benBoxHTML(c) {
+  const x = cycleBenefits(c); if (!x.rows.length) return '';
+  const bar = (v, max) => `<div class="bar" style="height:8px"><i style="width:${max ? Math.min(100, v / max * 100) : 0}%;background:${v >= max && max ? 'var(--warn)' : 'var(--ok)'}"></i></div>`;
+  return `<div class="box"><h3>🎁 Ưu đãi ước tính kỳ này</h3><p class="mini" style="margin:2px 0 6px">Kỳ ${fmtS(x.from)} – ${fmtS(x.to)}, tính từ giao dịch đã ghi trong app.</p>
+    ${x.rows.map(r => { const ok = !r.cmin || x.cycleSpend >= r.cmin; return `<div style="margin:8px 0">
+      <div class="kv"><span>${BK[r.b.kind].e} ${esc(r.b.title || BK[r.b.kind].n)}</span><b>${vnd(r.earned)}${r.cap ? ' / ' + vndS(r.cap) : ''}</b></div>
+      ${r.cap ? bar(r.earned, r.cap) : ''}
+      <p class="mini" style="margin:2px 0 0">Đã chi ${vnd(r.spend)}${r.cap ? ` · còn ${r.earned >= r.cap ? '0đ, đã chạm trần' : 'được hoàn thêm ' + vnd(r.cap - r.earned) + ' (≈ chi thêm ' + vndS((r.cap - r.earned) / ((+r.b.rate || 0) / 100 || 1)) + ')'}` : ''}${r.lost > 0 ? ` · vượt trần ${vnd(r.lost)} không được hoàn` : ''}</p>
+      ${ok ? '' : `<p class="mini" style="margin:2px 0 0;color:var(--bad)">⚠️ Cần tổng chi cả kỳ từ ${vndS(r.cmin)} (đang ${vndS(x.cycleSpend)}, thiếu ${vndS(r.cmin - x.cycleSpend)}) mới được hoàn</p>`}</div>`; }).join('')}
+    ${x.shared ? `<div class="kv" style="margin-top:6px"><span>Tổng cả thẻ (trần chung ${vndS(x.shared)})</span><b>${vnd(x.total)}</b></div>${bar(x.total, x.shared)}` : `<div class="kv" style="margin-top:6px"><span>Tổng ước tính</span><b>${vnd(x.total)}</b></div>`}
+  </div>`;
+}
 function cardEarned(c, cur, all) {
   const bs = (c.benefits || []).filter(b => benValid(b) && ['hoan', 'giam', 'diem'].includes(b.kind));
   return (all || txs()).filter(t => t.card === c.id && t.type === 'chi' && stmtIdx(c, t.date) === cur).reduce((s, t) => {
@@ -688,6 +717,7 @@ function benefitSheet(cid, intro) {
     return `${shead(intro ? 'Đã thêm thẻ 🎉' : 'Ưu đãi thẻ')}
       ${intro ? `<div class="box" style="margin:0 0 12px;background:var(--pinkL)"><b>Bước tiếp: nhập ưu đãi của thẻ</b><p class="sub">Có ưu đãi thì nút 🔍 "Nên quẹt thẻ nào?" mới gợi ý đúng. Gửi Claude tên thẻ để tra ưu đãi rồi bấm "Dán danh sách", hoặc thêm tay. Có thể làm sau trong trang thẻ.</p></div>` : ''}
       <div class="card hello full" style="background:${m.card}">${mas(m.id)}<div style="flex:1;min-width:0"><h3>${esc(cardLabel(c))}</h3><p>${esc(c.bank || '')}${c.annualFee ? ' · phí thường niên ' + vnd(c.annualFee) : ''}${c.sharedCap ? ' · trần chung ' + vndS(c.sharedCap) + '/kỳ' : ''}</p></div></div>
+      ${benBoxHTML(c)}
       ${bs.length ? bs.map(b => `<button type="button" class="ben ${benValid(b) ? '' : 'old'}" data-act="editBen" data-card="${esc(cid)}" data-id="${esc(b.id)}">
         <span class="be">${BK[b.kind] ? BK[b.kind].e : '✨'}</span><span class="grow"><b>${esc(b.title || BK[b.kind].n)}</b>${benLevel(b) ? ` <span class="pill" style="font-size:15px">${benLevel(b)}</span>` : ''}<br><span class="t2">${esc(benText(b))}</span>${b.note ? `<br><span class="t2">${esc(b.note)}</span>` : ''}${benValid(b) ? '' : '<br><span class="pill bad" style="font-size:14px">Đã hết hạn</span>'}</span></button>`).join('')
         : `<div class="empty"><p>Chưa có ưu đãi nào. Thêm tay, hoặc nhờ Claude tra ưu đãi của thẻ rồi dán vào.</p></div>`}
