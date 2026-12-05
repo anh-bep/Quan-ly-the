@@ -347,3 +347,18 @@ input[type="date"].in::-webkit-datetime-edit { padding: 0; }
 .box .kv b { text-align: right; flex: none; max-width: 60%; }
 .box .kv span { min-width: 0; }
 .sheet .box + .stats { margin-top: 12px; }
+/* 1.6.6: khung ưu đãi thu gọn được, tách rời các khối */
+.benbox { margin: 12px 0 14px; padding: 0; overflow: hidden; }
+.benbox summary { list-style: none; cursor: pointer; padding: 12px 14px; }
+.benbox summary::-webkit-details-marker { display: none; }
+.bsum { display: flex; align-items: center; gap: 8px; }
+.bsum .grow { flex: 1; min-width: 0; font-size: 13px; }
+.bsum .btot { font-size: 13px; font-weight: 800; white-space: nowrap; }
+.bsum .chev { font-size: 22px; line-height: 1; color: var(--btnD); transition: transform .2s; display: inline-block; }
+.benbox[open] .chev { transform: rotate(90deg); }
+.benbox summary .bar { margin-top: 8px; }
+.bbody { padding: 0 14px 12px; border-top: 1px dashed #EBD7DF; }
+.brow { padding: 8px 0; border-bottom: 1px dashed #F3E3E9; }
+.brow:last-of-type { border-bottom: 0; }
+.sheet .benbox + .stats, .sheet .benbox + .ben { margin-top: 0; }
+@media (prefers-reduced-motion: reduce) { .bsum .chev { transition: none; } }

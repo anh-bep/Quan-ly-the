@@ -1,5 +1,5 @@
 /* Service worker: giúp app mở được khi mất mạng. Đổi VERSION mỗi lần cập nhật app. */
-const VERSION = 'thexinh-v1.6.5';
+const VERSION = 'thexinh-v1.6.6';
 const SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'mascots.js', 'banks.js', 'ocr.js', 'config.js', 'supabase-2.118.0.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png', 'm-heo.png', 'm-meo.png', 'm-coc.png', 'm-rong.png', 'm-kilan.png', 'm-cao.png', 'm-koi.png', 'm-gau.png', 'm-tho.png', 'm-gi.png'];
 
 self.addEventListener('install', e => {

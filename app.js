@@ -696,17 +696,23 @@ function cycleBenefits(c, all) {
   const [from, to] = cycleRange(c, cur);
   return { rows, total, shared, cycleSpend, from, to };
 }
+const benOpen = new Set(); // khung ưu đãi đang mở (theo thẻ)
 function benBoxHTML(c) {
   const x = cycleBenefits(c); if (!x.rows.length) return '';
   const bar = (v, max) => `<div class="bar" style="height:8px"><i style="width:${max ? Math.min(100, v / max * 100) : 0}%;background:${v >= max && max ? 'var(--warn)' : 'var(--ok)'}"></i></div>`;
-  return `<div class="box"><h3>🎁 Ưu đãi ước tính kỳ này</h3><p class="mini" style="margin:2px 0 6px">Kỳ ${fmtS(x.from)} – ${fmtS(x.to)}, tính từ giao dịch đã ghi trong app.</p>
-    ${x.rows.map(r => { const ok = !r.cmin || x.cycleSpend >= r.cmin; return `<div style="margin:8px 0">
+  const rows = x.rows.slice().sort((a, b) => (b.spend > 0) - (a.spend > 0) || b.earned - a.earned);
+  return `<details class="box benbox" data-cid="${esc(c.id)}" ${benOpen.has(c.id) ? 'open' : ''}>
+    <summary><div class="bsum"><span class="grow"><b>🎁 Ưu đãi ước tính kỳ này</b><span class="mini" style="display:block;margin:0">Kỳ ${fmtS(x.from)} – ${fmtS(x.to)} · ${x.rows.length} dòng ưu đãi</span></span>
+      <b class="btot">${vnd(x.total)}${x.shared ? ' / ' + vndS(x.shared) : ''}</b><span class="chev" aria-hidden="true">›</span></div>
+      ${x.shared ? bar(x.total, x.shared) : ''}</summary>
+    <div class="bbody">
+    ${rows.map(r => { const ok = !r.cmin || x.cycleSpend >= r.cmin; return `<div class="brow">
       <div class="kv"><span>${BK[r.b.kind].e} ${esc(r.b.title || BK[r.b.kind].n)}</span><b>${vnd(r.earned)}${r.cap ? ' / ' + vndS(r.cap) : ''}</b></div>
       ${r.cap ? bar(r.earned, r.cap) : ''}
-      <p class="mini" style="margin:2px 0 0">Đã chi ${vnd(r.spend)}${r.cap ? ` · còn ${r.earned >= r.cap ? '0đ, đã chạm trần' : 'được hoàn thêm ' + vnd(r.cap - r.earned) + (+r.b.rate ? ' (≈ chi thêm ' + vndS((r.cap - r.earned) / (r.b.rate / 100)) + ')' : '')}` : ''}${r.lost > 0 ? ` · vượt trần ${vnd(r.lost)} không được hoàn` : ''}</p>
+      <p class="mini" style="margin:2px 0 0">Đã chi ${vnd(r.spend)}${(() => { if (!r.cap && !x.shared) return ''; const sl = x.shared ? Math.max(0, x.shared - x.total) : Infinity, left = Math.min(r.cap ? r.cap - r.earned : Infinity, sl); if (left <= 0) return ' · còn 0đ, đã chạm trần' + (sl <= 0 ? ' chung cả thẻ' : ''); return ' · còn được hoàn thêm ' + vnd(left) + (left === sl && sl < (r.cap ? r.cap - r.earned : Infinity) ? ' (theo trần chung)' : '') + (+r.b.rate && r.spend > 0 ? ' (≈ chi thêm ' + vndS(left / (r.b.rate / 100)) + ')' : ''); })()}${r.lost > 0 ? ` · vượt trần ${vnd(r.lost)} không được hoàn` : ''}</p>
       ${ok ? '' : `<p class="mini" style="margin:2px 0 0;color:var(--bad)">⚠️ Cần tổng chi cả kỳ từ ${vndS(r.cmin)} (đang ${vndS(x.cycleSpend)}, thiếu ${vndS(r.cmin - x.cycleSpend)}) mới được hoàn</p>`}</div>`; }).join('')}
-    ${x.shared ? `<div class="kv" style="margin-top:6px"><span>Tổng cả thẻ (trần chung ${vndS(x.shared)})</span><b>${vnd(x.total)}</b></div>${bar(x.total, x.shared)}` : `<div class="kv" style="margin-top:6px"><span>Tổng ước tính</span><b>${vnd(x.total)}</b></div>`}
-  </div>`;
+    <p class="mini" style="margin:8px 0 0">Tính từ giao dịch đã ghi trong app, mỗi giao dịch chỉ tính theo 1 ưu đãi khớp nhất.</p>
+    </div></details>`;
 }
 function cardEarned(c, cur, all) {
   const bs = (c.benefits || []).filter(b => benValid(b) && ['hoan', 'giam', 'diem'].includes(b.kind));
@@ -1212,6 +1218,7 @@ document.addEventListener('click', e => {
   if (a.type === 'checkbox') { const f = A[a.dataset.act]; if (f) f(a.dataset, a); return; }
   const f = A[a.dataset.act]; if (f) { e.preventDefault(); f(a.dataset, a); }
 });
+document.addEventListener('toggle', e => { const d = e.target; if (d.classList && d.classList.contains('benbox')) { if (d.open) benOpen.add(d.dataset.cid); else benOpen.delete(d.dataset.cid); } }, true);
 document.addEventListener('input', e => {
   if (e.target.dataset && e.target.dataset.money != null && e.target.tagName === 'INPUT') liveMoney(e.target, e);
   if (e.target.dataset && e.target.dataset.money) moneyHints();
