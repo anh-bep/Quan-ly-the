@@ -76,6 +76,7 @@ let UI = Object.assign({ tab: 'home', month: ymOf(today()), card: 'all' }, (() =
 const saveUI = () => { try { localStorage.setItem(LSUI, JSON.stringify(UI)); } catch (e) {} };
 
 function settings() { const d = S.docs['setting:main']; return Object.assign({ remind: 5, mascot: 'heo' }, d && !d.deleted ? d.data : {}); }
+const whoList = () => (settings().who || []).filter(Boolean);
 function setSettings(p) { put('setting:main', 'setting', Object.assign(settings(), p)); }
 
 /* ================= DỮ LIỆU: THẺ & GIAO DỊCH ================= */
@@ -85,9 +86,9 @@ const CATS = [
   { id: 'an', n: 'Ăn uống', e: '🍜' }, { id: 'mua', n: 'Mua sắm', e: '🛍️' }, { id: 'sieuthi', n: 'Siêu thị', e: '🧺' }, { id: 'thoitrang', n: 'Thời trang', e: '👗' }, { id: 'online', n: 'Mua online', e: '🛒' },
   { id: 'dilai', n: 'Đi lại', e: '🚕' }, { id: 'hoadon', n: 'Hoá đơn', e: '🧾' }, { id: 'giaitri', n: 'Giải trí', e: '🎬' },
   { id: 'suckhoe', n: 'Sức khoẻ', e: '💊' }, { id: 'dulich', n: 'Du lịch', e: '✈️' }, { id: 'nuocngoai', n: 'Nước ngoài', e: '🌏' },
-  { id: 'hoc', n: 'Học tập', e: '📚' }, { id: 'khac', n: 'Khác', e: '🎁' }];
+  { id: 'hoc', n: 'Học tập', e: '📚' }, { id: 'mypham', n: 'Mỹ phẩm', e: '💄' }, { id: 'giadung', n: 'Gia dụng', e: '🏠' }, { id: 'giadinh', n: 'Gia đình', e: '👨‍👩‍👧' }, { id: 'khac', n: 'Khác', e: '🎁' }];
 const CAT = Object.fromEntries(CATS.map(c => [c.id, c]));
-const CAT_PARENT = { sieuthi: 'mua', thoitrang: 'mua', online: 'mua' }; // ưu đãi ghi "Mua sắm" chung vẫn khớp, nhưng kém ưu tiên hơn ưu đãi đúng nhóm
+const CAT_PARENT = { sieuthi: 'mua', thoitrang: 'mua', online: 'mua', mypham: 'mua', giadung: 'mua' }; // ưu đãi ghi "Mua sắm" chung vẫn khớp, nhưng kém ưu tiên hơn ưu đãi đúng nhóm
 const BANKS = window.THEXINH_BANKS || [];
 const BANKID = Object.fromEntries(BANKS.map(b => [b.id, b]));
 const bankOf = c => { if (!c) return null; if (c.bankId && BANKID[c.bankId]) return BANKID[c.bankId]; const n = norm(c.bank || ''); return n ? BANKS.find(b => norm(b.n) === n || norm(b.n).split(' (')[0] === n) || null : null; };
@@ -156,6 +157,25 @@ function cardState(c, all) {
   return { SN, hold, short, posted, locked, used, avail, lim, K, cur, B, credAfter, remain, due, left, level, text, cycleSpend, A, useA, minDue, minLeft, stmtDate: useA ? A.closeDate : stmtKey(c, K),
     nextStmt: stmtKey(c, cur), nextDue: dueKey(c, cur), L };
 }
+/* Đối soát: app tự tính dư nợ đến ngày d (không dùng số dư ngân hàng đã nhập), mốc là sao kê gần nhất trước đó */
+function appDebtAt(c, d, all, skipId) {
+  const A = stmtsOf(c.id).filter(x => x.id !== skipId && x.closeDate <= d)[0] || null;
+  let sum = A ? +A.balance || 0 : 0, future = 0;
+  (all || txs()).filter(t => t.card === c.id).forEach(t => {
+    const a = +t.amount || 0;
+    if (t.type === 'chi' && t.inst && +t.inst.months > 1) instParts(c, t).forEach(p => { if (A && p.date <= A.closeDate) return; if (p.date <= d) sum += p.amt; else if (t.date <= d) future += p.principal; });
+    else if ((!A || t.date > A.closeDate) && t.date <= d) sum += t.type === 'tt' || t.type === 'hoan' ? -a : a;
+  });
+  return { sum, future, anchor: A };
+}
+/* So số dư app ngân hàng (dư nợ + phong toả) với số app tự tính tới cùng ngày */
+function snCheck(c, SN) {
+  if (!SN) return null;
+  const r = appDebtAt(c, SN.date), app = r.sum + r.future, bank = (+SN.debt || 0) + (+SN.hold || 0);
+  return { app, bank, diff: bank - app, date: SN.date };
+}
+/* So sao kê ngân hàng đã nhập với số app tự tính tới ngày chốt */
+function stmtCheck(c, s) { const r = appDebtAt(c, s.closeDate, null, s.id); if (!r.anchor) return null; /* chưa có sao kê kỳ trước làm mốc: không đủ dữ liệu để so */ return { app: r.sum, bank: +s.balance || 0, diff: (+s.balance || 0) - r.sum, noAnchor: !r.anchor, date: s.closeDate }; }
 const cycleRange = (c, ym) => { const prev = pkey(stmtKey(c, ym - 1)); prev.setDate(prev.getDate() + 1); return [dkey(prev), stmtKey(c, ym)]; };
 
 /* ================= SUPABASE & ĐỒNG BỘ ================= */
@@ -310,10 +330,10 @@ let pendingTransfer = null;
 })();
 function transferSheet() {
   const t = pendingTransfer; pendingTransfer = null; if (!t) return;
-  if (t.err) return openSheet(`${shead('Link đã hết hạn')}<p class="sub">Link đăng nhập này đã dùng rồi hoặc đã quá hạn. Mở app Thẻ Xinh, bấm Cài đặt → Đăng nhập để gửi link mới nhé.</p>`);
+  if (t.err) return openSheet(`${shead('Link đã hết hạn')}<p class="sub">Link đăng nhập này đã dùng rồi hoặc đã quá hạn. Mở app Quản lý thẻ, bấm Cài đặt → Đăng nhập để gửi link mới nhé.</p>`);
   if (!t.at || (isIOS && !isStandalone)) {
     openSheet(`${shead('Còn 1 bước nữa')}
-      <p class="sub">Đây là trình duyệt, chưa phải app Thẻ Xinh. Công chúa copy mã bên dưới, mở app Thẻ Xinh ngoài màn hình chính rồi dán vào ô đăng nhập.</p>
+      <p class="sub">Đây là trình duyệt, chưa phải app Quản lý thẻ. Copy mã bên dưới, mở app Quản lý thẻ ngoài màn hình chính rồi dán vào ô đăng nhập.</p>
       <input class="in" id="f-transfer" readonly value="${esc(t.rt)}" style="font-size:22px;letter-spacing:2px;text-align:center;margin-top:12px">
       <button class="btn block" style="margin-top:12px" data-act="copyTransfer">Copy mã</button>
       <p class="mini">Mã chỉ dùng được 1 lần. Không cần mở lại email.</p>`);
@@ -341,12 +361,30 @@ function render() {
 }
 const rerender = () => { render.keep = true; render(); };
 let sheetRefresh = null;
+/* Điều hướng giữa các trang con: đóng (X / chạm ra ngoài / lưu xong) thì quay về trang trước, không nhảy về màn hình chính */
+const NAV = { cur: null, stack: [], popping: false, next: null };
+const navAs = (key, open) => { NAV.next = { key, open }; };
 function openSheet(html, refresh) {
+  const ent = NAV.next || { key: null, open: null }; NAV.next = null;
+  if (NAV.popping) { /* đang quay lại: giữ nguyên ngăn xếp */ }
+  else if (!$('#layer').innerHTML) NAV.stack = [];
+  else if (ent.key && NAV.cur && NAV.cur.key === ent.key) { /* vẽ lại cùng trang */ }
+  else {
+    const i = ent.key ? NAV.stack.findIndex(e => e.key === ent.key) : -1;
+    if (i >= 0) NAV.stack.length = i; else if (NAV.cur && NAV.cur.open && NAV.cur.key !== ent.key) NAV.stack.push(NAV.cur);
+  }
+  NAV.cur = ent;
   $('#layer').innerHTML = `<div class="veil" data-veil><div class="sheet" role="dialog" aria-modal="true"><div class="grab"></div><div id="sheetBody">${html}</div></div></div>`;
   sheetRefresh = refresh || null; document.body.style.overflow = 'hidden';
 }
 function setSheet(html) { const b = $('#sheetBody'); if (b) { const sc = b.parentElement.scrollTop; b.innerHTML = html; b.parentElement.scrollTop = sc; } }
-function closeSheet() { $('#layer').innerHTML = ''; sheetRefresh = null; document.body.style.overflow = ''; }
+function closeAll() { $('#layer').innerHTML = ''; sheetRefresh = null; document.body.style.overflow = ''; NAV.stack = []; NAV.cur = null; }
+function closeSheet() {
+  const prev = NAV.stack.pop();
+  if (!prev) return closeAll();
+  NAV.popping = true; try { prev.open(); } finally { NAV.popping = false; }
+  if (!$('#layer').innerHTML) closeAll();
+}
 const shead = t => `<div class="shead"><h2>${t}</h2><button class="iconbtn" data-act="close" aria-label="Đóng">${ico('i-close')}</button></div>`;
 let toastT = null;
 function toast(msg, undo) {
@@ -372,64 +410,123 @@ function ccHTML(c, st) {
 }
 function renderHome() {
   const cs = cards(), all = txs();
-  if (!cs.length) return `<div class="card hello">${mas(settings().mascot)}<div><h2>Chào công chúa!</h2><p class="sub">Thêm thẻ tín dụng đầu tiên để em canh hạn mức và ngày trả nợ giúp nhé.</p></div></div>
+  if (!cs.length) return `<div class="card hello">${mas(settings().mascot)}<div><h2>Chào Thục Anh!</h2><p class="sub">Thêm thẻ tín dụng đầu tiên để app canh hạn mức và ngày trả nợ giúp nhé.</p></div></div>
     <div class="empty"><div class="parade">${['heo', 'meo', 'kilan', 'cao', 'coc'].map(mas).join('')}</div><p>Mỗi thẻ được chọn một linh vật riêng.</p><button class="btn" data-act="addCard">${ico('i-plus')} Thêm thẻ đầu tiên</button></div>`;
   const sts = cs.map(c => [c, cardState(c, all)]);
   const debt = sts.reduce((s, [, x]) => s + Math.max(0, x.posted + x.locked), 0), avail = sts.reduce((s, [, x]) => s + x.avail, 0);
   const dueList = sts.filter(([, x]) => x.remain > 0).sort((a, b) => a[1].due.localeCompare(b[1].due));
   const totalDue = dueList.reduce((s, [, x]) => s + x.remain, 0);
   return `
-  <div class="card hello">${mas(settings().mascot)}<div style="flex:1;min-width:0"><h2>Chào công chúa!</h2><p class="sub">${dueList.length ? `Có ${dueList.length} thẻ cần thanh toán, tổng <b class="money">${vnd(totalDue)}</b>.` : 'Không có thẻ nào đang chờ thanh toán.'}</p></div></div>
-  <div class="stats" style="margin:-2px 0 4px"><div class="stat"><div class="k">Tổng dư nợ</div><div class="v">${vnd(debt)}</div></div><div class="stat"><div class="k">Còn dùng được</div><div class="v">${vnd(avail)}</div></div></div>
-  <button type="button" class="askbox" data-act="advisor"><span class="ms">${MS.svgOf('meo')}</span><span class="grow"><b>Sắp mua gì?</b><br><span class="t2">Em chọn giúp thẻ quẹt lợi nhất</span></span>${ico('i-search')}</button>
-  ${dueList.length ? `<div class="sec-h"><h2>Cần thanh toán</h2></div><div class="card" style="padding:6px 14px"><ul class="rows">${dueList.map(([c, x]) => `
+  <div class="stats" style="margin-top:0"><div class="stat"><div class="k">Tổng dư nợ</div><div class="v">${vnd(debt)}</div></div><div class="stat"><div class="k">Còn dùng được</div><div class="v">${vnd(avail)}</div></div></div>
+  <button type="button" class="askbox" data-act="advisor"><span class="ms">${MS.svgOf('meo')}</span><span class="grow"><b>Sắp mua gì?</b><br><span class="t2">Gợi ý thẻ quẹt lợi nhất</span></span>${ico('i-search')}</button>
+  <div class="sec-h"><h2>Cần thanh toán</h2>${dueList.length ? `<b class="money">${vnd(totalDue)}</b>` : ''}</div>
+  ${dueList.length ? `<div class="card" style="padding:6px 14px"><ul class="rows">${dueList.map(([c, x]) => `
     <li class="row tap" data-act="pay" data-id="${esc(c.id)}"><span class="dot" style="background:${M(c.mascot).bg}">${MS.svgOf(c.mascot)}</span>
     <div class="grow"><div class="t1">${esc(cardLabel(c))}</div><div class="t2">Hạn ${fmt(x.due)}${x.minLeft ? ` · tối thiểu ${vndS(x.minLeft)}` : ''}</div></div>
-    <div><div class="amt">${vnd(x.remain)}</div><span class="pill ${pillCls(x.level)}" style="font-size:14px">${x.left < 0 ? 'Quá hạn' : x.left === 0 ? 'Hôm nay' : 'Còn ' + x.left + ' ngày'}</span></div></li>`).join('')}</ul></div>` : ''}
-  <div class="sec-h"><h2>Thẻ của công chúa</h2></div>
+    <div><div class="amt">${vnd(x.remain)}</div><span class="pill ${pillCls(x.level)}" style="font-size:13px">${x.left < 0 ? 'Quá hạn' : x.left === 0 ? 'Hôm nay' : 'Còn ' + x.left + ' ngày'}</span></div></li>`).join('')}</ul></div>`
+    : '<p class="sub" style="margin:0 6px">Không có thẻ nào đang chờ thanh toán ✓</p>'}
+  <div class="sec-h"><h2>Thẻ của Thục Anh</h2></div>
   ${sts.map(([c, x]) => ccHTML(c, x)).join('')}
   <button class="add-cc" data-act="addCard">${ico('i-plus')} Thêm thẻ</button>`;
 }
 
 /* ================= CHI TIẾT THẺ ================= */
+/* Ô đối soát: khớp / lệch + nút ghi phần chênh lệch */
+function recHTML(ck, cid, label) {
+  if (!ck) return '';
+  const ok = Math.abs(ck.diff) < 1;
+  return `<div class="rec ${ok ? 'ok' : 'bad'}">
+    <div class="kv"><span>${esc(label)}</span><b>${vnd(ck.bank)}</b></div>
+    <div class="kv"><span>App tự tính (tới ${fmtS(ck.date)})</span><b>${vnd(ck.app)}</b></div>
+    <div class="kv"><span>${ok ? 'Đối soát' : ck.diff > 0 ? 'Ngân hàng cao hơn app' : 'Ngân hàng thấp hơn app'}</span><b>${ok ? 'Khớp ✓' : vnd(Math.abs(ck.diff))}</b></div>
+    ${ok ? '' : `<p class="mini" style="margin:2px 0 6px">${ck.diff > 0 ? 'Thường do phí, lãi, phí chuyển đổi ngoại tệ, hoặc giao dịch app chưa ghi.' : 'Thường do hoàn tiền, khoản trả hoặc giao dịch bị huỷ mà app chưa ghi, hoặc giao dịch ghi trùng.'}${ck.noAnchor ? ' App chỉ tính từ các giao dịch đã ghi, chưa có sao kê kỳ trước làm mốc.' : ''}</p>
+      <div class="btns" style="margin-top:4px"><button class="btn sm" data-act="adjust" data-id="${esc(cid)}" data-date="${esc(ck.date)}" data-diff="${Math.round(ck.diff)}">Ghi chênh lệch</button><button class="btn sec sm" data-act="cardTx" data-id="${esc(cid)}">Soát giao dịch</button></div>`}
+  </div>`;
+}
+/* Các kỳ đã chốt: kỳ gần nhất + các kỳ có sao kê đã nhập */
+function periodsOf(c, st) {
+  const stm = stmtsOf(c.id), all = txs(), ks = new Set([st.K, st.K - 1, st.K - 2]);
+  stm.forEach(x => ks.add(stmtIdx(c, x.closeDate)));
+  return [...ks].filter(k => k <= st.K).sort((a, b) => b - a).slice(0, 6).map(k => {
+    const s = stm.find(x => stmtIdx(c, x.closeDate) === k) || null;
+    const close = s ? s.closeDate : stmtKey(c, k);
+    if (k === st.K) return { k, s: st.useA ? st.A : s, close: st.stmtDate, B: st.B, cred: st.credAfter, remain: st.remain, due: st.due, minDue: st.minDue, cur: true };
+    let B;
+    if (s) B = +s.balance || 0;
+    else { if (st.A && k < stmtIdx(c, st.A.closeDate)) return null; if (!st.L.some(p => p.stmt <= k)) return null; B = st.L.filter(p => p.stmt <= k).reduce((a, p) => a + p.amt, 0); }
+    const nx = stmtKey(c, k + 1);
+    const cred = all.filter(t => t.card === c.id && (t.type === 'tt' || t.type === 'hoan') && t.date > close && t.date <= nx).reduce((a, t) => a + (+t.amount || 0), 0);
+    return { k, s, close, B, cred, remain: Math.max(0, B - cred), due: (s && s.dueDate) || dueKey(c, k), minDue: s ? +s.minDue || 0 : 0 };
+  }).filter(Boolean);
+}
+const perOpen = new Set();
+function periodHTML(c, st, p) {
+  const id = c.id, ck = p.s ? stmtCheck(c, p.s) : null;
+  const pill = p.B <= 0 ? ['ok', 'Không có dư nợ'] : p.remain <= 0 ? ['ok', 'Đã trả ✓'] : p.cur ? [pillCls(st.level), st.short] : ['warn', 'Chưa trả đủ'];
+  const key = id + ':' + p.k;
+  return `<details class="per" data-per="${esc(key)}" ${perOpen.has(key) ? 'open' : ''}><summary>
+      <span class="grow"><b>Kỳ chốt ${fmt(p.close)}</b>${p.s ? ' <span class="t2">📄</span>' : ''}<br><span class="pill ${pill[0]}" style="font-size:12px">${esc(pill[1])}</span>${ck && Math.abs(ck.diff) >= 1 ? ' <span class="pill bad" style="font-size:12px">Lệch app</span>' : ''}</span>
+      <b class="money">${vnd(p.B)}</b><span class="chev" aria-hidden="true">›</span></summary>
+    <div class="pbody">
+      <div class="kv"><span>Số tiền sao kê</span><b>${vnd(p.B)}</b></div>
+      ${p.s && +p.s.total > +p.s.balance ? `<div class="kv"><span>Tổng dư nợ (gồm trả góp)</span><b>${vnd(p.s.total)}</b></div>` : ''}
+      <div class="kv"><span>Thanh toán tối thiểu</span><b>${p.minDue ? vnd(p.minDue) : '—'}</b></div>
+      <div class="kv"><span>Đã trả / hoàn</span><b>${vnd(p.cred)}</b></div>
+      <div class="kv"><span>Còn phải trả</span><b style="color:${p.remain > 0 ? 'var(--bad)' : 'var(--ok)'}">${vnd(p.remain)}</b></div>
+      <div class="kv"><span>Hạn thanh toán</span><b>${fmt(p.due)}</b></div>
+      ${ck ? recHTML(ck, id, 'Sao kê ngân hàng') : ''}
+      <div class="btns">${p.cur && p.remain > 0 ? `<button class="btn sm" data-act="pay" data-id="${esc(id)}">Ghi đã thanh toán</button>` : ''}
+        ${p.s ? `<button class="btn sec sm" data-act="stmtEdit" data-id="${esc(p.s.id)}">Sửa sao kê</button>` : `<button class="btn sec sm" data-act="stmtNew" data-id="${esc(id)}" data-close="${esc(p.close)}" data-due="${esc(p.due)}">📄 Nhập sao kê kỳ này</button>`}</div>
+    </div></details>`;
+}
 function cardSheet(id) {
+  if (!cardById(id)) return closeSheet();
   const draw = () => {
-    const c = cardById(id); if (!c) return closeSheet();
-    const st = cardState(c), m = M(c.mascot), [cf, ct] = cycleRange(c, st.cur);
-    const recent = txs().filter(t => t.card === id).sort((a, b) => b.date.localeCompare(a.date) || (b.at || 0) - (a.at || 0)).slice(0, 6);
+    const c = cardById(id); if (!c) return '';
+    const st = cardState(c), [cf, ct] = cycleRange(c, st.cur), nben = (c.benefits || []).filter(benValid).length;
+    const recent = txs().filter(t => t.card === id).sort((a, b) => b.date.localeCompare(a.date) || (b.at || 0) - (a.at || 0)).slice(0, 5);
     const plans = st.L.filter(p => p.inst).reduce((o, p) => { (o[p.tx.id] = o[p.tx.id] || []).push(p); return o; }, {});
-    const past = [st.K, st.K - 1, st.K - 2].filter(k => !st.A || k >= stmtIdx(c, st.A.closeDate)).map(k => ({ k, bal: st.L.filter(p => p.stmt <= k).reduce((s, p) => s + p.amt, 0) }));
-    return `${shead(esc(c.name || c.bank || 'Thẻ'))}
+    const per = periodsOf(c, st);
+    return `${shead(esc(cardLabel(c)))}
       ${ccHTML(c, st).replace('data-act="card"', 'data-act="editCard"')}
-      <button class="btn soft block" style="margin-bottom:14px" data-act="benefits" data-id="${esc(id)}">🎁 Ưu đãi của thẻ (${(c.benefits || []).filter(benValid).length})</button>
-      ${benBoxHTML(c)}
-      <div class="stats" style="margin-top:0"><div class="stat"><div class="k">Dư nợ hiện tại</div><div class="v">${vnd(st.posted)}</div></div><div class="stat"><div class="k">${st.SN ? 'Đang phong toả' : 'Trả góp chưa đến kỳ'}</div><div class="v">${vnd(st.SN ? st.hold : st.locked)}</div></div></div>
-      <p class="mini" style="margin:6px 4px 0">${st.SN ? `🔄 Theo app ngân hàng ngày ${fmt(st.SN.date)}, cộng giao dịch từ ngày ${fmtS(dkey(new Date(pkey(st.SN.date).getTime() + 864e5)))} trở đi.` : 'Số app tự tính. Nên cập nhật theo app ngân hàng cho khớp.'}</p>
-      <button class="btn sec sm block" style="margin-top:8px" data-act="balNew" data-id="${esc(id)}">🔄 Cập nhật số dư theo app ngân hàng</button>
-      <div class="box"><h3>Kỳ sao kê ${fmt(st.stmtDate)}</h3>
-        ${st.useA ? `<p class="mini" style="margin:2px 0 6px">📄 Theo sao kê ngân hàng đã nhập</p>` : ''}
-        ${st.B > 0 ? `<div class="kv"><span>Số tiền sao kê</span><b>${vnd(st.B)}</b></div>${st.useA && +st.A.total > +st.A.balance ? `<div class="kv"><span>Tổng dư nợ (gồm trả góp)</span><b>${vnd(st.A.total)}</b></div>` : ''}${st.minDue ? `<div class="kv"><span>Thanh toán tối thiểu</span><b>${vnd(st.minDue)}${st.minLeft < st.minDue ? ` (còn ${vnd(st.minLeft)})` : ''}</b></div>` : ''}<div class="kv"><span>Đã trả / hoàn sau sao kê</span><b>${vnd(st.credAfter)}</b></div>
-        <div class="kv"><span>Còn phải trả</span><b style="color:${st.remain > 0 ? 'var(--bad)' : 'var(--ok)'}">${vnd(st.remain)}</b></div><div class="kv"><span>Hạn thanh toán</span><b>${fmt(st.due)}</b></div>
-        <div style="margin-top:6px"><span class="pill ${pillCls(st.level)}">${esc(st.text)}</span></div>
-        ${st.remain > 0 ? `<button class="btn block" style="margin-top:12px" data-act="pay" data-id="${esc(id)}">Ghi đã thanh toán</button>` : ''}`
-        : `<p class="sub" style="margin-top:4px">${st.B < 0 ? `Thẻ đang dư ${vnd(-st.B)} (trả thừa / hoàn tiền).` : 'Kỳ này không có dư nợ cần trả.'}</p>`}
-        <button class="btn sec sm block" style="margin-top:10px" data-act="stmtNew" data-id="${esc(id)}">📄 Nhập sao kê từ ngân hàng</button>
-        ${stmtsOf(id).length ? `<div style="margin-top:8px">${stmtsOf(id).slice(0, 6).map(x => `<div class="kv tapline" data-act="stmtEdit" data-id="${esc(x.id)}"><span>Sao kê ${fmt(x.closeDate)} · hạn ${fmt(x.dueDate)}</span><b>${vnd(x.balance)} ✏️</b></div>`).join('')}</div>` : ''}
-      </div>
-      <div class="box"><h3>Kỳ hiện tại</h3>
-        <div class="kv"><span>Từ ${fmt(cf)} đến ${fmt(ct)}</span></div>
+      ${nben && benBoxHTML(c, true) ? benBoxHTML(c, true) : `<button class="btn soft sm block" style="margin-bottom:12px" data-act="benefits" data-id="${esc(id)}">🎁 ${nben ? `Ưu đãi của thẻ (${nben})` : 'Thêm ưu đãi của thẻ'}</button>`}
+      <div class="box"><h3>Kỳ hiện tại <span class="h-sub">(${fmtS(cf)} – ${fmtS(ct)})</span></h3>
         <div class="kv"><span>Đã chi trong kỳ</span><b>${vnd(st.cycleSpend)}</b></div>
-        <div class="kv"><span>Ngày sao kê tới</span><b>${fmt(st.nextStmt)}</b></div>
-        <div class="kv"><span>Hạn trả kỳ tới</span><b>${fmt(st.nextDue)}</b></div>
+        <div class="kv"><span>Dư nợ hiện tại</span><b>${vnd(st.posted)}</b></div>
+        ${(st.SN ? st.hold : st.locked) > 0 ? `<div class="kv"><span>${st.SN ? 'Đang phong toả' : 'Trả góp chưa đến kỳ'}</span><b>${vnd(st.SN ? st.hold : st.locked)}</b></div>` : ''}
+        <div class="kv"><span>Chốt sao kê · hạn trả</span><b>${fmtS(st.nextStmt)} · ${fmtS(st.nextDue)}</b></div>
+        ${st.SN ? recHTML(snCheck(c, st.SN), id, `Ngân hàng (ngày ${fmtS(st.SN.date)})`) : ''}
+        <button class="btn sec sm block" style="margin-top:8px" data-act="balNew" data-id="${esc(id)}">🔄 ${st.SN ? 'Cập nhật lại' : 'Đối chiếu'} số dư với app ngân hàng</button>
       </div>
-      ${Object.keys(plans).length ? `<div class="box"><h3>Trả góp trên thẻ này</h3><ul class="rows">${Object.values(plans).map(ps => planRow(ps)).join('')}</ul></div>` : ''}
-      <div class="box"><h3>Các kỳ trước</h3>${past.map(p => `<div class="kv"><span>Sao kê ${fmt(stmtKey(c, p.k))}</span><b>${vnd(p.bal)}</b></div>`).join('')}<p class="mini">Số dư cuối mỗi kỳ (đã trừ các khoản trả trước ngày sao kê).</p></div>
+      <div class="box"><h3>Các kỳ sao kê trước</h3>
+        ${per.length ? per.map(p => periodHTML(c, st, p)).join('') : '<p class="sub" style="margin-top:4px">Chưa có kỳ nào đã chốt.</p>'}
+        ${per.some(p => p.cur) ? '' : `<button class="btn sec sm block" style="margin-top:8px" data-act="stmtNew" data-id="${esc(id)}">📄 Nhập sao kê từ ngân hàng</button>`}
+      </div>
+      ${Object.keys(plans).length ? `<div class="box"><h3>Trả góp</h3><ul class="rows">${Object.values(plans).map(ps => planRow(ps)).join('')}</ul></div>` : ''}
       <div class="sec-h" style="margin-top:16px"><h3>Giao dịch gần đây</h3><button class="btn sm sec" data-act="cardTx" data-id="${esc(id)}">Xem hết</button></div>
-      ${recent.length ? `<div class="box" style="margin-top:0;padding:4px 12px"><ul class="rows">${recent.map(txRow).join('')}</ul></div>` : '<p class="sub" style="margin:0 6px">Chưa có giao dịch.</p>'}
-      <div class="btns"><button class="btn soft" data-act="addTx" data-card="${esc(id)}">${ico('i-plus')} Giao dịch</button><button class="btn sec" data-act="editCard" data-id="${esc(id)}">Sửa thẻ</button></div>
-      <div class="btns"><button class="btn sec" data-act="ics" data-id="${esc(id)}">${ico('i-cal')} Nhắc hạn trên lịch điện thoại</button></div>
-      <p class="mini" style="text-align:center;margin-top:10px">Linh vật: ${esc(m.name)}</p>`;
+      ${recent.length ? `<div class="box" style="margin-top:0;padding:4px 12px"><ul class="rows">${recent.map(t => txRow(t, true)).join('')}</ul></div>` : '<p class="sub" style="margin:0 6px">Chưa có giao dịch.</p>'}
+      <div class="btns"><button class="btn soft" data-act="addTx" data-card="${esc(id)}">${ico('i-plus')} Giao dịch</button><button class="btn sec" data-act="editCard" data-id="${esc(id)}">Sửa thẻ</button><button class="btn sec" data-act="ics" data-id="${esc(id)}" aria-label="Nhắc hạn trên lịch">${ico('i-cal')}</button></div>`;
   };
+  navAs('card:' + id, () => cardSheet(id));
+  openSheet(draw(), () => { if (!cardById(id)) return closeSheet(); setSheet(draw()); });
+}
+/* Toàn bộ giao dịch của 1 thẻ, xem theo từng kỳ sao kê */
+const ctxK = {};
+function cardTxSheet(id) {
+  const c0 = cardById(id); if (!c0) return closeSheet();
+  if (ctxK[id] == null) ctxK[id] = stmtIdx(c0, today());
+  const draw = () => {
+    const c = cardById(id); if (!c) return '';
+    const k = ctxK[id], [f, t] = cycleRange(c, k);
+    const list = txs().filter(x => x.card === id && stmtIdx(c, x.date) === k).sort((a, b) => b.date.localeCompare(a.date) || (b.at || 0) - (a.at || 0));
+    const sum = ty => list.filter(x => ty.includes(x.type)).reduce((a, x) => a + (+x.amount || 0), 0);
+    return `${shead('Giao dịch ' + esc(cardLabel(c)))}
+      <div class="monthbar"><button class="iconbtn" data-act="ctxK" data-id="${esc(id)}" data-d="-1" aria-label="Kỳ trước">${ico('i-left')}</button><b>Kỳ ${fmtS(f)} – ${fmtS(t)}</b><button class="iconbtn" data-act="ctxK" data-id="${esc(id)}" data-d="1" aria-label="Kỳ sau">${ico('i-right')}</button></div>
+      <div class="stats" style="margin-top:4px"><div class="stat"><div class="k">Chi + phí</div><div class="v">${vnd(sum(['chi', 'phi']))}</div></div><div class="stat"><div class="k">Trả + hoàn</div><div class="v" style="color:var(--ok)">${vnd(sum(['tt', 'hoan']))}</div></div></div>
+      ${list.length ? `<div class="box" style="padding:4px 12px"><ul class="rows">${list.map(x => txRow(x, true, true)).join('')}</ul></div>` : '<p class="sub" style="margin:14px 6px">Kỳ này chưa có giao dịch.</p>'}
+      <button class="btn soft block" style="margin-top:12px" data-act="addTx" data-card="${esc(id)}">${ico('i-plus')} Thêm giao dịch</button>`;
+  };
+  navAs('ctx:' + id, () => cardTxSheet(id));
   openSheet(draw(), () => setSheet(draw()));
 }
 function planRow(ps0) {
@@ -442,10 +539,10 @@ function planRow(ps0) {
 }
 
 /* ================= TAB: GIAO DỊCH ================= */
-function txRow(t) {
+function txRow(t, inCard, withDate) {
   const c = cardById(t.card), inn = t.type === 'tt' || t.type === 'hoan';
   const ic = t.type === 'chi' ? (CAT[t.cat] || CAT.khac).e : TYPE_EMOJI[t.type];
-  const sub = [UI.tab === 'tx' && UI.card !== 'all' ? '' : cardLabel(c), t.type !== 'chi' ? TYPES[t.type] : (CAT[t.cat] || CAT.khac).n, t.inst && +t.inst.months > 1 ? `góp ${t.inst.months} tháng` : ''].filter(Boolean).join(' · ');
+  const sub = [inCard || withDate ? fmtS(t.date) : '', inCard || (UI.tab === 'tx' && UI.card !== 'all') ? '' : cardLabel(c), t.type !== 'chi' ? TYPES[t.type] : (CAT[t.cat] || CAT.khac).n, t.inst && +t.inst.months > 1 ? `góp ${t.inst.months} tháng` : ''].filter(Boolean).join(' · ');
   return `<li class="row tap" data-act="editTx" data-id="${esc(t.id)}"><span class="dot" style="background:${c ? M(c.mascot).bg : '#fff'}">${ic}</span>
     <div class="grow"><div class="t1">${esc(t.note || TYPES[t.type])}</div><div class="t2">${esc(sub)}</div></div>
     <div class="amt ${inn ? 'plus' : ''}">${inn ? '+' : '−'}${vnd(t.amount)}</div></li>`;
@@ -521,7 +618,7 @@ let txF = null;
 function txForm(id, preset) {
   const cs = cards(); if (!cs.length) { toast('Thêm thẻ trước nhé'); return cardForm(); }
   const t = id ? Object.assign({ id }, S.docs[id].data) : null;
-  txF = Object.assign({ id, type: t ? t.type : 'chi', card: t ? t.card : (UI.card !== 'all' && cardById(UI.card) ? UI.card : cs[0].id), cat: t ? t.cat || 'khac' : 'an', inst: !!(t && t.inst && +t.inst.months > 1) }, preset || {});
+  txF = Object.assign({ id, type: t ? t.type : 'chi', card: t ? t.card : (UI.card !== 'all' && cardById(UI.card) ? UI.card : cs[0].id), cat: t ? t.cat || 'khac' : 'an', who: t ? t.who || '' : '', inst: !!(t && t.inst && +t.inst.months > 1) }, preset || {});
   const draw = () => `${shead(t ? 'Sửa giao dịch' : 'Thêm giao dịch')}
     ${t ? '' : `<button type="button" class="btn soft block sm" style="margin-bottom:10px" data-act="ocr">📷 Nhập nhanh từ ảnh chụp màn hình app ngân hàng</button>`}
     <div class="seg">${Object.keys(TYPES).map(k => `<button type="button" class="${txF.type === k ? 'on' : ''}" data-act="ttype" data-t="${k}">${TYPES[k]}</button>`).join('')}</div>
@@ -534,6 +631,7 @@ function txForm(id, preset) {
     <div class="two"><div><label class="f" for="t-date">Ngày</label><input class="in" id="t-date" type="date" value="${esc(txF.date || (t ? t.date : today()))}"></div>
       <div><label class="f" for="t-note">Nội dung</label><input class="in" id="t-note" placeholder="${txF.type === 'tt' ? 'Trả nợ thẻ' : txF.type === 'hoan' ? 'Cashback' : 'Grab, Shopee…'}" value="${esc(txF.note != null ? txF.note : t ? t.note : '')}"></div></div>
     ${txF.type === 'chi' ? `<label class="f">Danh mục</label><div class="catg">${CATS.map(x => `<button type="button" class="${txF.cat === x.id ? 'on' : ''}" data-act="tcat" data-c="${x.id}">${x.e} ${x.n}</button>`).join('')}</div>
+    ${whoList().length ? `<label class="f">Ai chi</label><div class="chips">${[''].concat(whoList()).map(w => `<button type="button" class="chip txt ${txF.who === w ? 'on' : ''}" data-act="twho" data-w="${esc(w)}">${w ? esc(w) : 'Chung'}</button>`).join('')}</div>` : ''}
     <label class="switch"><span>Trả góp</span><input type="checkbox" id="t-inst" ${txF.inst ? 'checked' : ''} data-act="tinst"></label>
     ${txF.inst ? `<div class="two"><div><label class="f" for="t-months">Số tháng</label><select class="in" id="t-months">${[3, 6, 9, 12, 18, 24, 36].map(n => `<option ${+(txF.months || (t && t.inst ? t.inst.months : 6)) === n ? 'selected' : ''}>${n}</option>`).join('')}</select></div>
       <div><label class="f" for="t-fee">Phí mỗi tháng</label><input class="in" id="t-fee" inputmode="decimal" data-money="h-fee" placeholder="0" value="${esc(txF.feeStr != null ? txF.feeStr : t && t.inst ? moneyIn(t.inst.fee) : '')}"></div></div><p class="hint" id="h-fee"></p>
@@ -570,14 +668,20 @@ function balForm(cid) {
     ${x ? `<button class="btn ghost block" style="margin-top:6px" data-act="balDel">Bỏ, quay lại để app tự tính</button>` : ''}`;
   openSheet(draw()); moneyHints(); balCheck();
 }
-function balCheck() { const e = $('#b-check'); if (!e) return; const l = parseMoney($('#b-lim').value) || 0, d = parseMoney($('#b-debt').value) || 0, h = parseMoney($('#b-hold').value) || 0; e.innerHTML = `<div class="kv"><span>Còn dùng được (tự tính)</span><b>${vnd(l - d - h)}</b></div><p class="mini" style="margin:2px 0 0">So với "Số tiền khả dụng" trong app ngân hàng, khớp là đúng.</p>`; }
+function balCheck() {
+  const e = $('#b-check'); if (!e) return;
+  const l = parseMoney($('#b-lim').value) || 0, d = parseMoney($('#b-debt').value) || 0, h = parseMoney($('#b-hold').value) || 0, dt = ($('#b-date') && $('#b-date').value) || today();
+  const c = cardById(balF.cid), r = appDebtAt(c, dt), app = r.sum + r.future, typed = $('#b-debt').value.trim() !== '';
+  e.innerHTML = `<div class="kv"><span>Còn dùng được (tự tính)</span><b>${vnd(l - d - h)}</b></div><p class="mini" style="margin:2px 0 8px">So với "Số tiền khả dụng" trong app ngân hàng, khớp là đúng.</p>
+    ${typed ? recHTML({ app, bank: d + h, diff: d + h - app, date: dt, noAnchor: !r.anchor }, balF.cid, 'Ngân hàng (dư nợ + phong toả)').replace(/<div class="btns"[\s\S]*?<\/div>/, '') : ''}`;
+}
 
 /* ================= NHẬP SAO KÊ TỪ NGÂN HÀNG ================= */
 let stF = null;
-function stmtForm(cid, sid) {
+function stmtForm(cid, sid, pre) {
   const c = cardById(cid), x = sid ? Object.assign({ id: sid }, S.docs[sid].data) : null, st = cardState(c);
   stF = { cid, sid };
-  const close = x ? x.closeDate : st.stmtDate, due = x ? x.dueDate : st.due;
+  const close = x ? x.closeDate : pre ? pre.close : st.stmtDate, due = x ? x.dueDate : pre ? pre.due : st.due;
   openSheet(`${shead(x ? 'Sửa sao kê' : 'Nhập sao kê ngân hàng')}
     <p class="sub">Lấy số trên bảng sao kê hoặc app ngân hàng của <b>${esc(cardLabel(c))}</b>. App sẽ dùng đúng số này thay cho số tự tính.</p>
     <div class="two"><div><label class="f" for="s-close">Ngày chốt sao kê</label><input class="in" id="s-close" type="date" value="${esc(close)}"></div>
@@ -697,7 +801,7 @@ function cycleBenefits(c, all) {
   return { rows, total, shared, cycleSpend, from, to };
 }
 const benOpen = new Set(); // khung ưu đãi đang mở (theo thẻ)
-function benBoxHTML(c) {
+function benBoxHTML(c, withLink) {
   const x = cycleBenefits(c); if (!x.rows.length) return '';
   const bar = (v, max) => `<div class="bar" style="height:8px"><i style="width:${max ? Math.min(100, v / max * 100) : 0}%;background:${v >= max && max ? 'var(--warn)' : 'var(--ok)'}"></i></div>`;
   const rows = x.rows.slice().sort((a, b) => (b.spend > 0) - (a.spend > 0) || b.earned - a.earned);
@@ -712,6 +816,7 @@ function benBoxHTML(c) {
       <p class="mini" style="margin:2px 0 0">Đã chi ${vnd(r.spend)}${(() => { if (!r.cap && !x.shared) return ''; const sl = x.shared ? Math.max(0, x.shared - x.total) : Infinity, left = Math.min(r.cap ? r.cap - r.earned : Infinity, sl); if (left <= 0) return ' · còn 0đ, đã chạm trần' + (sl <= 0 ? ' chung cả thẻ' : ''); return ' · còn được hoàn thêm ' + vnd(left) + (left === sl && sl < (r.cap ? r.cap - r.earned : Infinity) ? ' (theo trần chung)' : '') + (+r.b.rate && r.spend > 0 ? ' (≈ chi thêm ' + vndS(left / (r.b.rate / 100)) + ')' : ''); })()}${r.lost > 0 ? ` · vượt trần ${vnd(r.lost)} không được hoàn` : ''}</p>
       ${ok ? '' : `<p class="mini" style="margin:2px 0 0;color:var(--bad)">⚠️ Cần tổng chi cả kỳ từ ${vndS(r.cmin)} (đang ${vndS(x.cycleSpend)}, thiếu ${vndS(r.cmin - x.cycleSpend)}) mới được hoàn</p>`}</div>`; }).join('')}
     <p class="mini" style="margin:8px 0 0">Tính từ giao dịch đã ghi trong app, mỗi giao dịch chỉ tính theo 1 ưu đãi khớp nhất.</p>
+    ${withLink ? `<button class="btn sec sm block" style="margin-top:10px" data-act="benefits" data-id="${esc(c.id)}">Xem / sửa ưu đãi của thẻ</button>` : ''}
     </div></details>`;
 }
 function cardEarned(c, cur, all) {
@@ -734,6 +839,7 @@ function benText(b) {
 }
 
 function benefitSheet(cid, intro) {
+  navAs('ben:' + cid, () => benefitSheet(cid));
   const draw = () => {
     const c = cardById(cid); if (!c) return closeSheet();
     const bs = (c.benefits || []).slice().sort((a, b) => benValid(b) - benValid(a)), m = M(c.mascot);
@@ -859,7 +965,7 @@ function advisorSheet(preset) {
         <div class="advh">${mas(m.id)}<div class="grow"><div class="t1">${i === 0 && r.score > -1e8 ? '<span class="pill ok" style="font-size:14px">Nên dùng</span><br>' : ''}${esc(cardLabel(r.c))}</div>
         <div class="advv">${amount > 0 ? (r.value > 0 ? `≈ ${vnd(r.value)}` : '0đ ưu đãi') : r.best && r.best.capLeft > 0 && r.rate ? `${String(r.rate).replace('.', ',')}%` : r.best && r.best.capLeft > 0 && benLevel(r.best.b) ? benLevel(r.best.b) : '—'}</div></div></div>
         <ul class="advl">${r.notes.map(n => `<li>${esc(n)}</li>`).join('')}${r.warns.map(n => `<li class="w">⚠️ ${esc(n)}</li>`).join('')}</ul></div>`; }).join('')}
-      <p class="mini" style="margin:8px 6px">Số tiền ưu đãi là ước tính theo ưu đãi công chúa đã nhập và giao dịch đã ghi trong kỳ. Ưu đãi ngân hàng hay đổi, nhớ cập nhật trong trang Ưu đãi của từng thẻ.</p>`;
+      <p class="mini" style="margin:8px 6px">Số tiền ưu đãi là ước tính theo ưu đãi đã nhập và giao dịch đã ghi trong kỳ. Ưu đãi ngân hàng hay đổi, nhớ cập nhật trong trang Ưu đãi của từng thẻ.</p>`;
   };
   const draw = () => `${shead('Nên quẹt thẻ nào?')}
     <label class="f" for="a-q">Định mua gì, ở đâu?</label>
@@ -924,11 +1030,12 @@ function icsFor(c) {
   const st = cardState(c), due = st.remain > 0 && st.left >= 0 ? st.due : st.nextDue, d = due.replace(/-/g, ''), r = c.remind != null && c.remind !== '' ? +c.remind : settings().remind;
   const now = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+/, '');
   const alarm = trig => `BEGIN:VALARM\r\nACTION:DISPLAY\r\nDESCRIPTION:Sắp đến hạn trả thẻ\r\nTRIGGER:${trig}\r\nEND:VALARM\r\n`;
-  return `BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//The Xinh//VI\r\nCALSCALE:GREGORIAN\r\nBEGIN:VEVENT\r\nUID:${c.id.replace(/[^a-z0-9]/gi, '')}-due@thexinh\r\nDTSTAMP:${now}\r\nDTSTART:${d}T090000\r\nDURATION:PT30M\r\nRRULE:FREQ=MONTHLY;BYMONTHDAY=${+c.dueDay}\r\nSUMMARY:Trả thẻ ${cardLabel(c)}\r\nDESCRIPTION:Mở app Thẻ Xinh để xem số tiền cần trả.\r\n${r > 0 ? alarm(`-P${r}D`) : ''}${alarm('-P1D')}END:VEVENT\r\nEND:VCALENDAR\r\n`;
+  return `BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//The Xinh//VI\r\nCALSCALE:GREGORIAN\r\nBEGIN:VEVENT\r\nUID:${c.id.replace(/[^a-z0-9]/gi, '')}-due@thexinh\r\nDTSTAMP:${now}\r\nDTSTART:${d}T090000\r\nDURATION:PT30M\r\nRRULE:FREQ=MONTHLY;BYMONTHDAY=${+c.dueDay}\r\nSUMMARY:Trả thẻ ${cardLabel(c)}\r\nDESCRIPTION:Mở app Quản lý thẻ để xem số tiền cần trả.\r\n${r > 0 ? alarm(`-P${r}D`) : ''}${alarm('-P1D')}END:VEVENT\r\nEND:VCALENDAR\r\n`;
 }
 
 /* ================= CÀI ĐẶT & TÀI KHOẢN ================= */
 function settingsSheet() {
+  navAs('settings', settingsSheet);
   const st = settings();
   const draw = () => `${shead('Cài đặt')}
     <div class="box" style="margin-top:4px">
@@ -937,11 +1044,13 @@ function settingsSheet() {
         <p class="sub">Đang đăng nhập: <b>${esc(session.user.email)}</b></p>
         ${S.groupId ? `<p class="sub">Ví: <b>${esc(S.groupName || 'Ví thẻ của tôi')}</b> · mã mời <b style="letter-spacing:2px">${esc(S.invite || '…')}</b></p>` : ''}
         <div class="btns"><button class="btn sm sec" data-act="syncNow">Đồng bộ ngay</button><button class="btn sm sec" data-act="members">Dùng chung</button><button class="btn sm ghost" data-act="logout">Đăng xuất</button></div>
-        ${!isStandalone ? `<button class="btn soft block" style="margin-top:10px" data-act="handoff">Chuyển đăng nhập sang app Thẻ Xinh</button>` : ''}
+        ${!isStandalone ? `<button class="btn soft block" style="margin-top:10px" data-act="handoff">Chuyển đăng nhập sang app Quản lý thẻ</button>` : ''}
         ${syncErr ? `<p class="mini" style="color:var(--bad)">Lỗi gần nhất: ${esc(syncErr)}</p>` : ''}`}
     </div>
     ${session && S.groupId ? `<div class="box"><h3>🔒 Khoá dữ liệu bằng mật mã</h3><p class="sub" style="margin:4px 0 8px">${CRYPT.locked ? 'Ví đang khoá, cần nhập mật mã.' : CRYPT.meta ? 'Đang bật: dữ liệu trên mạng đã được mã hoá.' : CRYPT.checked ? 'Đang tắt: người quản trị Supabase đọc được dữ liệu.' : 'Đang kiểm tra…'}</p>
       <button class="btn sec block" data-act="${CRYPT.locked ? 'unlockOpen' : 'cryptoOpen'}">${CRYPT.locked ? 'Nhập mật mã' : CRYPT.meta ? 'Quản lý khoá' : 'Bật khoá'}</button></div>` : ''}
+    ${session && S.groupId ? `<div class="box"><h3>📊 Google Sheet</h3><p class="sub" style="margin:4px 0 8px">File Google Sheet tự lấy giao dịch từ app mỗi ngày, mỗi kỳ sao kê một sheet.</p>
+      <button class="btn sec block" data-act="gsheet">Cài đặt Google Sheet</button></div>` : ''}
     <div class="box"><h3>Nhắc hạn</h3><label class="f" for="s-remind" style="margin-top:6px">Mặc định nhắc trước (ngày)</label>
       <div class="two"><input class="in" id="s-remind" type="number" inputmode="numeric" min="0" max="20" value="${esc(st.remind)}"><button class="btn sec" data-act="saveRemind">Lưu</button></div>
       <p class="mini">Thẻ sắp đến hạn hiện cảnh báo trên Tổng quan. Muốn điện thoại tự báo: mở thẻ → “Nhắc hạn trên lịch điện thoại”.</p></div>
@@ -951,8 +1060,31 @@ function settingsSheet() {
       <button class="btn sec block" style="margin-top:10px" data-act="paste">${ico('i-paste')} Dán danh sách giao dịch</button></div>
     <div class="box"><h3>Cài app lên màn hình chính</h3>
       <p class="mini"><b>iPhone (Safari):</b> bấm nút Chia sẻ ⬆️ → “Thêm vào MH chính”.<br><b>Android (Chrome):</b> bấm ⋮ → “Cài đặt ứng dụng” hoặc “Thêm vào màn hình chính”.</p></div>
-    <p class="mini" style="text-align:center">Thẻ Xinh · phiên bản ${esc(CFG.version || '1.0.0')}</p>`;
+    <p class="mini" style="text-align:center">Quản lý thẻ · phiên bản ${esc(CFG.version || '1.0.0')}</p>`;
   openSheet(draw(), () => setSheet(draw()));
+}
+/* ================= GOOGLE SHEET: chìa khoá chỉ-xem ================= */
+let gsTok = null;
+async function gsheetSheet(fresh) {
+  if (!session || !S.groupId) return toast('Đăng nhập trước nhé');
+  const draw = (st) => `${shead('Google Sheet')}
+    <p class="sub">Sheet dùng một <b>chìa khoá chỉ-xem</b> để tự lấy thẻ, giao dịch, sao kê của ví này theo giờ cố định. Chìa không sửa hay xoá được gì.</p>
+    <div class="box"><h3>Ai chi</h3><p class="mini" style="margin:2px 0 8px">Tên những người/quỹ muốn tách riêng, cách nhau dấu phẩy. Khi thêm chi tiêu sẽ có thêm nút chọn (mặc định "Chung"). Để trống thì ẩn.</p>
+      <div class="two"><input class="in" id="g-who" placeholder="TA, Long, Quỹ khối" value="${esc(whoList().join(', '))}"><button class="btn sec" data-act="gWho">Lưu</button></div></div>
+    <div class="box"><h3>Chìa khoá</h3>
+      ${CRYPT.meta ? `<p class="sub" style="color:var(--bad)">Ví đang bật khoá mật mã nên Google Sheet không đọc được. Tắt khoá mật mã nếu muốn dùng Sheet.</p>` :
+        st === null ? '<p class="sub">Đang tải…</p>' : st.err ? `<p class="sub" style="color:var(--bad)">${esc(st.err)}</p>` :
+        `${gsTok ? `<p class="sub"><b>Chìa mới</b> (chỉ hiện 1 lần, copy ngay):</p><div class="box" style="word-break:break-all;font-size:13px;margin:6px 0"><b>${esc(gsTok)}</b></div>
+          <button class="btn block" data-act="gCopy">Copy chìa khoá</button>` : ''}
+        <p class="sub" style="margin-top:8px">${st.row ? `Đã tạo ${fmt(dkey(new Date(st.row.created_at)))}${st.row.last_used_at ? ` · Sheet lấy lần gần nhất ${fmt(dkey(new Date(st.row.last_used_at)))} ${new Date(st.row.last_used_at).toTimeString().slice(0, 5)}` : ' · Sheet chưa lấy lần nào'}` : 'Chưa có chìa khoá.'}</p>
+        <div class="btns"><button class="btn sec" data-act="gNew">${st.row ? 'Tạo chìa mới' : 'Tạo chìa khoá'}</button>${st.row ? '<button class="btn ghost" data-act="gRevoke">Thu hồi</button>' : ''}</div>
+        <p class="mini">Tạo chìa mới thì chìa cũ ngừng dùng được. Ai có chìa này đọc được giao dịch của ví, nên chỉ dán vào file Sheet của mình.</p>`}</div>`;
+  if (!fresh) gsTok = null;
+  openSheet(draw(null));
+  let st;
+  try { const { data, error } = await sb.from('thexinh_export_tokens').select('created_at,last_used_at').eq('group_id', S.groupId).maybeSingle(); if (error) throw error; st = { row: data }; }
+  catch (e) { st = { err: /does not exist|schema cache/i.test(e.message || '') ? 'Chưa chạy đoạn SQL supabase-sheet.sql trên Supabase.' : 'Chưa tải được: ' + viErr(e) }; }
+  setSheet(draw(st));
 }
 let loginEmail = '';
 function loginSheet(step) {
@@ -1030,7 +1162,7 @@ const A = {
   addTx: d => txForm(null, d && d.card ? { card: d.card } : null),
   editTx: d => txForm(d.id),
   pay: d => payForm(d.id),
-  stmtNew: d => stmtForm(d.id),
+  stmtNew: d => stmtForm(d.id, null, d.close ? { close: d.close, due: d.due } : null),
   balNew: d => balForm(d.id),
   balSave: () => {
     const lim = parseMoney($('#b-lim').value), debt = parseMoney($('#b-debt').value), hold = parseMoney($('#b-hold').value), date = $('#b-date').value || today();
@@ -1039,7 +1171,8 @@ const A = {
     const c = cardById(balF.cid); if (+c.limit !== lim) put(balF.cid, 'card', Object.assign({}, S.docs[balF.cid].data, { limit: lim }));
     const old = balOf(balF.cid);
     put(old ? old.id : 'b:' + uid(), 'bal', { card: balF.cid, debt, hold: hold > 0 ? hold : 0, date, at: Date.now() });
-    rerender(); cardSheet(balF.cid); toast('Đã cập nhật số dư');
+    rerender(); cardSheet(balF.cid);
+    const ck = snCheck(cardById(balF.cid), balOf(balF.cid)); toast(ck && Math.abs(ck.diff) >= 1 ? `Đã lưu. Lệch ${vnd(Math.abs(ck.diff))} so với app, xem ô đối soát` : 'Đã lưu, khớp với app ✓');
   },
   balDel: () => { const x = balOf(balF.cid); if (x) remove(x.id); rerender(); cardSheet(balF.cid); toast('Đã chuyển về để app tự tính'); },
   stmtEdit: d => { const x = S.docs[d.id]; if (x) stmtForm(x.data.card, d.id); },
@@ -1061,6 +1194,7 @@ const A = {
   ttype: d => { txF.type = d.t; txForm.draw(); },
   tcard: d => { txF.card = d.id; txForm.draw(); },
   tcat: d => { txF.cat = d.c; txForm.draw(); },
+  twho: d => { txF.who = d.w || ''; txForm.draw(); },
   tinst: () => { txF.inst = $('#t-inst').checked; txForm.draw(); },
   zeros: () => { const i = $('#t-amt'); i.value = moneyIn(String(parseMoney(i.value || '0') || '') + '000'); moneyHints(); },
   clearAmt: () => { const i = $('#t-amt'); i.value = ''; moneyHints(); i.focus(); },
@@ -1070,12 +1204,20 @@ const A = {
     if (!cardById(txF.card)) return toast('Chọn thẻ nhé');
     const old = txF.id ? S.docs[txF.id].data : null;
     const t = { card: txF.card, date: txF.date || today(), amount, type: txF.type, note: (txF.note || '').trim(), cat: txF.type === 'chi' ? txF.cat : '', at: old ? old.at : Date.now() };
+    if (txF.type === 'chi' && txF.who && whoList().includes(txF.who)) t.who = txF.who;
     if (txF.type === 'chi' && txF.inst) { const fee = parseMoney(txF.feeStr || '0'); t.inst = { months: +txF.months || 6, fee: isNaN(fee) ? 0 : fee }; }
     put(txF.id || 't:' + uid(), 'tx', t);
     closeSheet(); rerender(); toast(txF.id ? 'Đã lưu' : `Đã ghi ${TYPES[t.type].toLowerCase()} ${vnd(amount)}`);
   },
   delTx: d => { const prev = S.docs[d.id].data; remove(d.id); closeSheet(); rerender(); toast('Đã xoá giao dịch', () => { put(d.id, 'tx', prev); rerender(); }); },
-  cardTx: d => { UI.card = d.id; UI.tab = 'tx'; saveUI(); closeSheet(); render(); window.scrollTo(0, 0); },
+  cardTx: d => cardTxSheet(d.id),
+  ctxK: d => { ctxK[d.id] = (ctxK[d.id] || 0) + +d.d; cardTxSheet(d.id); },
+  adjust: d => {
+    const diff = +d.diff, c = cardById(d.id); if (!c || !diff) return;
+    const tid = 't:' + uid();
+    put(tid, 'tx', { card: d.id, date: d.date, amount: Math.abs(diff), type: diff > 0 ? 'phi' : 'hoan', note: 'Chênh lệch đối soát ngân hàng', cat: '', at: Date.now() });
+    rerender(); toast(`Đã ghi ${vnd(Math.abs(diff))} chênh lệch`, () => { remove(tid); rerender(); });
+  },
   month: d => { UI.month += +d.d; saveUI(); rerender(); },
   fcard: d => { UI.card = d.id; saveUI(); rerender(); },
   paste: pasteSheet,
@@ -1135,15 +1277,26 @@ const A = {
     session = null; S.groupId = null; S.groupName = null; S.invite = null; S.lastPull = null; save(); setSync();
     pendingTransfer = { rt }; transferSheet();
   },
-  copyTransfer: async () => { const v = $('#f-transfer').value; try { await navigator.clipboard.writeText(v); toast('Đã copy mã, mở app Thẻ Xinh để dán nhé'); } catch (e) { const i = $('#f-transfer'); i.focus(); i.select(); toast('Giữ tay vào mã để copy'); } },
+  copyTransfer: async () => { const v = $('#f-transfer').value; try { await navigator.clipboard.writeText(v); toast('Đã copy mã, mở app Quản lý thẻ để dán nhé'); } catch (e) { const i = $('#f-transfer'); i.focus(); i.select(); toast('Giữ tay vào mã để copy'); } },
   logout: async () => {
     if (S.queue.length) { await sync(); if (S.queue.length && !armed(`Còn ${S.queue.length} thay đổi chưa lên mạng, đăng xuất sẽ mất. Bấm lần nữa để vẫn đăng xuất`)) return; }
     await sb.auth.signOut(); session = null; forgetKeys(); S = blankState(); save(); closeSheet(); render();
     toast('Đã đăng xuất và xoá dữ liệu trên máy này. Đăng nhập lại là có lại từ mạng.');
   },
   joinGroup: async () => { const code = $('#f-gcode').value.trim(); if (!code) return; if (!armed('Dữ liệu ví hiện tại trên máy sẽ được thay. Bấm lần nữa để vào ví')) return; const { data, error } = await sb.rpc('thexinh_join_group', { p_code: code }); if (error) return toast(viErr(error)); closeSheet(); useGroup(data, false); toast('Đã vào ' + data.name); },
-  copyInvite: async () => { const t = `Vào app Thẻ Xinh: ${location.origin + location.pathname}\nĐăng nhập bằng email rồi vào Cài đặt → Dùng chung → nhập mã mời: ${S.invite}`; try { await navigator.clipboard.writeText(t); toast('Đã copy lời mời'); } catch (e) { toast('Mã mời: ' + S.invite); } },
+  copyInvite: async () => { const t = `Vào app Quản lý thẻ: ${location.origin + location.pathname}\nĐăng nhập bằng email rồi vào Cài đặt → Dùng chung → nhập mã mời: ${S.invite}`; try { await navigator.clipboard.writeText(t); toast('Đã copy lời mời'); } catch (e) { toast('Mã mời: ' + S.invite); } },
   members: membersSheet,
+  gsheet: () => gsheetSheet(),
+  gWho: () => { const list = [...new Set($('#g-who').value.split(/[,;\n]/).map(x => x.trim()).filter(Boolean))].slice(0, 8); setSettings({ who: list }); toast(list.length ? 'Đã lưu: ' + list.join(', ') : 'Đã tắt "Ai chi"'); gsheetSheet(true); },
+  gNew: async () => {
+    if (CRYPT.meta) return toast('Ví đang khoá mật mã');
+    if (document.querySelector('[data-act="gRevoke"]') && !armed('Chìa cũ sẽ ngừng dùng được. Bấm lần nữa để tạo chìa mới')) return;
+    const { data, error } = await sb.rpc('thexinh_create_export_token', { p_group: S.groupId });
+    if (error) return toast(viErr(error));
+    gsTok = data; gsheetSheet(true);
+  },
+  gCopy: async () => { try { await navigator.clipboard.writeText(gsTok); toast('Đã copy chìa khoá'); } catch (e) { toast('Bấm giữ vào chìa để copy'); } },
+  gRevoke: async () => { if (!armed('Sheet sẽ không lấy được dữ liệu nữa. Bấm lần nữa để thu hồi')) return; const { error } = await sb.from('thexinh_export_tokens').delete().eq('group_id', S.groupId); if (error) return toast(viErr(error)); gsTok = null; toast('Đã thu hồi chìa khoá'); gsheetSheet(); },
   invite: async () => { const e = $('#f-inv').value.trim().toLowerCase(); if (!/^\S+@\S+\.\S+$/.test(e)) return toast('Email chưa đúng'); const { error } = await sb.from('thexinh_invites').upsert({ group_id: S.groupId, email: e }); if (error) return toast(viErr(error)); toast('Đã mời ' + e); membersSheet(); },
   syncNow: () => { sync(); toast('Đang đồng bộ…'); },
   unlockOpen: () => unlockSheet(),
@@ -1213,17 +1366,17 @@ const A = {
 
 document.addEventListener('click', e => {
   const veil = e.target.closest('[data-veil]'); if (veil && e.target === veil) return closeSheet();
-  const t = e.target.closest('[data-tab]'); if (t) { UI.tab = t.dataset.tab; saveUI(); render(); window.scrollTo(0, 0); return; }
+  const t = e.target.closest('[data-tab]'); if (t) { closeAll(); UI.tab = t.dataset.tab; saveUI(); render(); window.scrollTo(0, 0); return; }
   const a = e.target.closest('[data-act]'); if (!a) return;
   if (a.type === 'checkbox') { const f = A[a.dataset.act]; if (f) f(a.dataset, a); return; }
   const f = A[a.dataset.act]; if (f) { e.preventDefault(); f(a.dataset, a); }
 });
-document.addEventListener('toggle', e => { const d = e.target; if (d.classList && d.classList.contains('benbox')) { if (d.open) benOpen.add(d.dataset.cid); else benOpen.delete(d.dataset.cid); } }, true);
+document.addEventListener('toggle', e => { const d = e.target; if (d.dataset && d.dataset.per) { if (d.open) perOpen.add(d.dataset.per); else perOpen.delete(d.dataset.per); } if (d.classList && d.classList.contains('benbox')) { if (d.open) benOpen.add(d.dataset.cid); else benOpen.delete(d.dataset.cid); } }, true);
 document.addEventListener('input', e => {
   if (e.target.dataset && e.target.dataset.money != null && e.target.tagName === 'INPUT') liveMoney(e.target, e);
   if (e.target.dataset && e.target.dataset.money) moneyHints();
   if (e.target.id === 'p-text') pasteHint();
-  if (['b-lim', 'b-debt', 'b-hold'].includes(e.target.id)) balCheck();
+  if (['b-lim', 'b-debt', 'b-hold', 'b-date'].includes(e.target.id)) balCheck();
   if (e.target.id === 'bank-q') $('#banklist').innerHTML = bankList(e.target.value);
   if (e.target.id === 'pb-text') { const h = $('#pb-hint'), r = parseBenLines(e.target.value); if (h) h.textContent = e.target.value.trim() ? `Đọc được ${r.ok.length} ưu đãi${r.bad.length ? `, ${r.bad.length} dòng chưa hiểu` : ''}.` : ''; }
   if (e.target.id === 'a-q' || e.target.id === 'a-amt') { adv.q = $('#a-q').value; adv.amt = $('#a-amt').value; clearTimeout(window.__adv); window.__adv = setTimeout(() => advisorSheet.update && advisorSheet.update(), 200); }

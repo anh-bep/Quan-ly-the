@@ -1,9 +1,9 @@
-# Thẻ Xinh – STYLE.md
+# Quản lý thẻ (trước là "Thẻ Xinh") – STYLE.md
 
 Mọi lần sửa app phải đọc và theo đúng file này.
 
 ## Cảm giác chung
-"Khối màu đặc mũm mĩm" (đổi ngày 30/11/2026 theo ảnh mẫu công chúa gửi): **không viền đen**. Banner thẻ là khối màu đặc theo linh vật, chữ trắng, bo góc tròn to, bóng mềm. Nền app hồng sữa nhẹ, các khối thông tin màu trắng nổi bằng bóng mềm.
+"Khối màu đặc mũm mĩm" (đổi ngày 30/11/2026 theo ảnh mẫu công chúa gửi): **không viền đen**. Banner thẻ là khối màu đặc theo linh vật, chữ trắng, bo góc tròn to, bóng mềm. Nền app aqua rất nhạt (Aqua Splash, từ 17/12/2026), các khối thông tin màu trắng nổi bằng bóng mềm.
 
 ## Font & cỡ chữ (đổi 01/12/2026 theo yêu cầu công chúa, thay cho quy tắc ≥16px)
 - **Baloo 2** (Google Fonts), độ đậm 400–800.
@@ -14,25 +14,28 @@ Mọi lần sửa app phải đọc và theo đúng file này.
 - **Ô nhập giữ 16px**: dưới 16px iPhone sẽ tự phóng to màn hình khi bấm vào ô.
 - Khối gọn: banner thẻ bo 22px, linh vật 64px, không đặt chiều cao tối thiểu; nút cao 44px (nút nhỏ 36px) để vẫn bấm dễ bằng 1 tay.
 
-## Màu chung (hex)
+## Màu chung (hex) – đổi 17/12/2026 sang Pantone 2027 **Aqua Splash (14-4812)**
+Aqua Splash trên màn hình ≈ `#85CED1`. Màu này sáng, chữ trắng đặt lên sẽ khó đọc, nên dùng làm nền/điểm nhấn; nút và chữ nhấn dùng bản đậm của cùng tông.
 | Tên | Mã | Dùng cho |
 |---|---|---|
-| Nền app | `#FFF5F7` | nền trang, nền bảng chọn |
-| Hồng sữa | `#FFE4EC` | thanh đầu trang, khối chào, tab đang chọn |
-| Mực | `#3A2530` | chữ chính, mọi đường viền, bóng |
-| Mực nhạt | `#6B4F5C` | chữ phụ |
-| Nút chính | `#D63A6E` (chữ trắng) | nút hành động, nút + |
-| Hồng | `#FF6F91` | viền focus, điểm nhấn |
-| Ổn | `#1E7A4C` trên `#DDF5E6` | đã trả đủ, tiền vào |
+| Nền app | `#F1FAFA` | nền trang, nền bảng chọn |
+| Aqua nhạt | `#DCF1F2` | thanh đầu trang, khối chào, tab đang chọn |
+| Aqua Splash | `#85CED1` | viền focus, điểm nhấn, nền icon app |
+| Nút chính | `#1C7A80` (chữ trắng), khi bấm `#135A5F` | nút hành động, nút + |
+| Mực | `#14383B` | chữ chính, bóng |
+| Mực nhạt | `#46666A` | chữ phụ |
+| Viền nhạt | `#CBE7E8`, đường kẻ `#CDE6E7` | ô nhập, chip, đường gạch |
+| Ổn | `#1E7A4C` trên `#DDF5E6` | đã trả đủ, tiền vào, đối soát khớp |
 | Sắp hạn | `#8A4B00` trên `#FFF0C9` | còn ≤ số ngày nhắc |
-| Quá hạn | `#B3261E` trên `#FFE1DE` | quá hạn, xoá |
+| Quá hạn / lệch | `#B3261E` trên `#FFE1DE` | quá hạn, xoá, đối soát lệch |
+Banner từng thẻ vẫn giữ màu riêng theo linh vật (bảng linh vật bên dưới).
 
 ## Hình khối
 - **Không dùng viền đen/màu mực** cho bất kỳ khung nào.
-- Khối trắng (thẻ thông tin, ô số liệu, ưu đãi): không viền, bóng mềm `0 6px 16px rgba(58,37,48,.13)`.
-- Banner thẻ, khối gợi ý thẻ, đầu trang ưu đãi: nền màu đặc `card` của linh vật, chữ trắng, bóng `0 8px 20px rgba(58,37,48,.18)`. Linh vật nằm trong vòng tròn trắng mờ 20%.
+- Khối trắng (thẻ thông tin, ô số liệu, ưu đãi): không viền, bóng mềm `0 6px 16px rgba(20,56,59,.13)`.
+- Banner thẻ, khối gợi ý thẻ, đầu trang ưu đãi: nền màu đặc `card` của linh vật, chữ trắng, bóng `0 8px 20px rgba(20,56,59,.18)`. Linh vật nằm trong vòng tròn trắng mờ 20%.
 - Trên nền màu đặc: thanh hạn mức nền trắng 35%, phần đã dùng màu trắng; nhãn phụ dạng viên thuốc trắng mờ 24% chữ trắng. Nhãn trạng thái (sắp hạn/quá hạn/đã trả) giữ nền nhạt chữ đậm.
-- Ô nhập, chip, nút chọn: viền 2px hồng nhạt `#F1D9E2`; khi chọn: nền `#D63A6E` chữ trắng; khi gõ: viền `#FF6F91`.
+- Ô nhập, chip, nút chọn: viền 2px `#CBE7E8`; khi chọn: nền `#1C7A80` chữ trắng; khi gõ: viền `#85CED1`.
 - Nút: không viền, bóng mềm; nút + giữa thanh dưới có vòng trắng 4px.
 - Bo góc: khối/thẻ 28px, bảng chọn 32px phía trên, ô nhập 18px, nút & nhãn dạng viên thuốc (999px).
 - Nút cao tối thiểu 50px (nút nhỏ 42px), nút + 66px. Chừa vùng tai thỏ và thanh home.
@@ -59,7 +62,7 @@ Thêm linh vật mới: tách nền hình thành PNG 320×320 nền trong suốt
 
 ## Trang ưu đãi & "Nên quẹt thẻ nào?"
 - Mỗi ưu đãi là một khối bo 22px, emoji theo loại: 💰 hoàn tiền, 🏷️ giảm giá, ⭐ tích điểm, 📆 trả góp 0%, ✨ đặc quyền. Ưu đãi hết hạn hiện mờ.
-- Nút tìm ở đầu trang: tròn 50px, nền `#D63A6E`, icon kính lúp trắng.
+- Nút tìm ở đầu trang: tròn 50px, nền `#1C7A80`, icon kính lúp trắng.
 - Kết quả gợi ý: mỗi thẻ một khối màu linh vật; thẻ nên dùng có viền 3px + bóng, nhãn "Nên dùng" xanh. Cảnh báo chữ `#B3261E`.
 - Không dùng class `top` cho thứ khác ngoài thanh đầu trang (đã từng làm vỡ khối kết quả).
 
@@ -72,3 +75,10 @@ Thêm linh vật mới: tách nền hình thành PNG 320×320 nền trong suốt
 - Tiền ra (chi, phí) ghi `−`, tiền vào (thanh toán, hoàn) ghi `+` màu xanh.
 - Chỉ lưu **4 số cuối** của thẻ. Không bao giờ thêm ô nhập số thẻ đầy đủ, CVV, ngày hết hạn thẻ.
 - Không dùng class `.in` cho thứ khác ngoài ô nhập (đã từng làm vỡ dòng giao dịch).
+
+## Bố cục (1.8, 17/12/2026)
+- Tên app: **Quản lý thẻ**; lời chào/nhãn gọi người dùng là **Thục Anh**.
+- Tổng quan: 2 ô số liệu → ô "Sắp mua gì?" → "Cần thanh toán" (tổng ở tiêu đề) → thẻ. Không có khối chào khi đã có thẻ.
+- Chi tiết thẻ: banner → ưu đãi (khung thu gọn, nút "Xem / sửa ưu đãi" bên trong) → **Kỳ hiện tại (dd/mm – dd/mm)** → **Các kỳ sao kê trước** (mỗi kỳ 1 dòng thu gọn: ngày chốt, số tiền, nhãn trạng thái; bấm mới mở chi tiết) → trả góp → giao dịch gần đây → nút.
+- Ô đối soát: nền xanh nhạt khi khớp, nền đỏ nhạt khi lệch; 3 dòng Ngân hàng / App tự tính / Lệch; nút "Ghi chênh lệch" + "Soát giao dịch".
+- Điều hướng: đóng (X, chạm ra ngoài, lưu xong) luôn quay về trang trước đó (vd. danh sách giao dịch → chi tiết thẻ), không nhảy thẳng về tổng quan.
