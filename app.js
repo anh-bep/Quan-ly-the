@@ -628,7 +628,6 @@ function txForm(id, preset) {
     <label class="f" for="t-amt">Số tiền</label>
     <input class="in big" id="t-amt" inputmode="decimal" data-money="h-amt" placeholder="0" value="${esc(txF.amtStr != null ? txF.amtStr : t ? moneyIn(t.amount) : (preset && preset.amount ? moneyIn(preset.amount) : ''))}">
     <p class="hint" id="h-amt" style="text-align:center"></p>
-    <div class="chips" style="justify-content:center"><button type="button" class="chip txt" data-act="zeros">+000</button><button type="button" class="chip txt" data-act="clearAmt">Xoá</button></div>
     <label class="f" for="t-card">Thẻ</label>
     <select class="in" id="t-card">${cs.map(c => `<option value="${esc(c.id)}" ${txF.card === c.id ? 'selected' : ''}>${esc(cardLabel(c))}${c.bank && !cardLabel(c).includes(c.bank) ? ' · ' + esc(c.bank) : ''}</option>`).join('')}</select>
     <div class="two"><div><label class="f" for="t-date">Ngày</label><input class="in" id="t-date" type="date" value="${esc(txF.date || (t ? t.date : today()))}"></div>
