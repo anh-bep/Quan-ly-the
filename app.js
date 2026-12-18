@@ -539,10 +539,13 @@ function planRow(ps0) {
 }
 
 /* ================= TAB: GIAO DỊCH ================= */
+const catName = t => t.cat === 'khac' && t.catText ? t.catText : (CAT[t.cat] || CAT.khac).n;
+/* Danh mục tự gõ đã dùng trước đây, để chọn lại nhanh */
+const customCats = () => [...new Set(txs().filter(t => t.cat === 'khac' && t.catText).map(t => t.catText.trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'vi'));
 function txRow(t, inCard, withDate) {
   const c = cardById(t.card), inn = t.type === 'tt' || t.type === 'hoan';
   const ic = t.type === 'chi' ? (CAT[t.cat] || CAT.khac).e : TYPE_EMOJI[t.type];
-  const sub = [inCard || withDate ? fmtS(t.date) : '', inCard || (UI.tab === 'tx' && UI.card !== 'all') ? '' : cardLabel(c), t.type !== 'chi' ? TYPES[t.type] : (CAT[t.cat] || CAT.khac).n, t.inst && +t.inst.months > 1 ? `góp ${t.inst.months} tháng` : ''].filter(Boolean).join(' · ');
+  const sub = [inCard || withDate ? fmtS(t.date) : '', inCard || (UI.tab === 'tx' && UI.card !== 'all') ? '' : cardLabel(c), t.type !== 'chi' ? TYPES[t.type] : catName(t), t.inst && +t.inst.months > 1 ? `góp ${t.inst.months} tháng` : ''].filter(Boolean).join(' · ');
   return `<li class="row tap" data-act="editTx" data-id="${esc(t.id)}"><span class="dot" style="background:${c ? M(c.mascot).bg : '#fff'}">${ic}</span>
     <div class="grow"><div class="t1">${esc(t.note || TYPES[t.type])}</div><div class="t2">${esc(sub)}</div></div>
     <div class="amt ${inn ? 'plus' : ''}">${inn ? '+' : '−'}${vnd(t.amount)}</div></li>`;
@@ -559,7 +562,7 @@ function renderTx() {
   <div class="btns"><button class="btn sm" data-act="ocr">📷 Nhập từ ảnh chụp</button><button class="btn sec sm" data-act="paste">${ico('i-paste')} Dán danh sách</button></div>
   ${!cs.length ? `<div class="empty"><p>Thêm thẻ trước rồi mới ghi giao dịch được nhé.</p><button class="btn" data-act="addCard">Thêm thẻ</button></div>` :
     !list.length ? `<div class="empty"><div class="parade">${mas('meo')}</div><p>Tháng này chưa có giao dịch nào.</p><button class="btn" data-act="addTx">${ico('i-plus')} Thêm giao dịch</button></div>` :
-    Object.keys(groups).map(d => `<div class="day-h">${DOWL[pkey(d).getDay()]}, ${fmt(d)}</div><div class="card" style="padding:2px 12px;margin-bottom:6px"><ul class="rows">${groups[d].map(txRow).join('')}</ul></div>`).join('')}`;
+    Object.keys(groups).map(d => `<div class="day-h">${DOWL[pkey(d).getDay()]}, ${fmt(d)}</div><div class="card" style="padding:2px 12px;margin-bottom:6px"><ul class="rows">${groups[d].map(t => txRow(t)).join('')}</ul></div>`).join('')}`;
 }
 
 /* ================= TAB: TRẢ GÓP ================= */
@@ -618,7 +621,7 @@ let txF = null;
 function txForm(id, preset) {
   const cs = cards(); if (!cs.length) { toast('Thêm thẻ trước nhé'); return cardForm(); }
   const t = id ? Object.assign({ id }, S.docs[id].data) : null;
-  txF = Object.assign({ id, type: t ? t.type : 'chi', card: t ? t.card : (UI.card !== 'all' && cardById(UI.card) ? UI.card : cs[0].id), cat: t ? t.cat || 'khac' : 'an', who: t ? t.who || '' : '', inst: !!(t && t.inst && +t.inst.months > 1) }, preset || {});
+  txF = Object.assign({ id, type: t ? t.type : 'chi', card: t ? t.card : (UI.card !== 'all' && cardById(UI.card) ? UI.card : cs[0].id), cat: t ? t.cat || 'khac' : 'an', catText: t && t.cat === 'khac' ? t.catText || '' : '', who: t ? t.who || '' : '', inst: !!(t && t.inst && +t.inst.months > 1) }, preset || {});
   const draw = () => `${shead(t ? 'Sửa giao dịch' : 'Thêm giao dịch')}
     ${t ? '' : `<button type="button" class="btn soft block sm" style="margin-bottom:10px" data-act="ocr">📷 Nhập nhanh từ ảnh chụp màn hình app ngân hàng</button>`}
     <div class="seg">${Object.keys(TYPES).map(k => `<button type="button" class="${txF.type === k ? 'on' : ''}" data-act="ttype" data-t="${k}">${TYPES[k]}</button>`).join('')}</div>
@@ -626,11 +629,15 @@ function txForm(id, preset) {
     <input class="in big" id="t-amt" inputmode="decimal" data-money="h-amt" placeholder="0" value="${esc(txF.amtStr != null ? txF.amtStr : t ? moneyIn(t.amount) : (preset && preset.amount ? moneyIn(preset.amount) : ''))}">
     <p class="hint" id="h-amt" style="text-align:center"></p>
     <div class="chips" style="justify-content:center"><button type="button" class="chip txt" data-act="zeros">+000</button><button type="button" class="chip txt" data-act="clearAmt">Xoá</button></div>
-    <label class="f">Thẻ</label>
-    <div class="chips">${cs.map(c => `<button type="button" class="chip ${txF.card === c.id ? 'on' : ''}" data-act="tcard" data-id="${esc(c.id)}">${mas(c.mascot)}${esc(cardLabel(c))}</button>`).join('')}</div>
+    <label class="f" for="t-card">Thẻ</label>
+    <select class="in" id="t-card">${cs.map(c => `<option value="${esc(c.id)}" ${txF.card === c.id ? 'selected' : ''}>${esc(cardLabel(c))}${c.bank && !cardLabel(c).includes(c.bank) ? ' · ' + esc(c.bank) : ''}</option>`).join('')}</select>
     <div class="two"><div><label class="f" for="t-date">Ngày</label><input class="in" id="t-date" type="date" value="${esc(txF.date || (t ? t.date : today()))}"></div>
       <div><label class="f" for="t-note">Nội dung</label><input class="in" id="t-note" placeholder="${txF.type === 'tt' ? 'Trả nợ thẻ' : txF.type === 'hoan' ? 'Cashback' : 'Grab, Shopee…'}" value="${esc(txF.note != null ? txF.note : t ? t.note : '')}"></div></div>
-    ${txF.type === 'chi' ? `<label class="f">Danh mục</label><div class="catg">${CATS.map(x => `<button type="button" class="${txF.cat === x.id ? 'on' : ''}" data-act="tcat" data-c="${x.id}">${x.e} ${x.n}</button>`).join('')}</div>
+    ${txF.type === 'chi' ? `<label class="f" for="t-cat">Danh mục</label>
+    <select class="in" id="t-cat">${CATS.filter(x => x.id !== 'khac').map(x => `<option value="${x.id}" ${txF.cat === x.id ? 'selected' : ''}>${x.e} ${x.n}</option>`).join('')}
+      ${customCats().length ? `<optgroup label="Danh mục đã tự gõ">${customCats().map(n => `<option value="x:${esc(n)}" ${txF.cat === 'khac' && txF.catText === n ? 'selected' : ''}>✏️ ${esc(n)}</option>`).join('')}</optgroup>` : ''}
+      <option value="khac" ${txF.cat === 'khac' && !customCats().includes(txF.catText) ? 'selected' : ''}>🎁 Khác (tự gõ danh mục)</option></select>
+    ${txF.cat === 'khac' && !customCats().includes(txF.catText) ? `<input class="in" id="t-cattext" style="margin-top:8px" placeholder="Gõ tên danh mục, vd: Thú cưng" maxlength="40" value="${esc(txF.catText || '')}">` : ''}
     ${whoList().length ? `<label class="f">Ai chi</label><div class="chips">${[''].concat(whoList()).map(w => `<button type="button" class="chip txt ${txF.who === w ? 'on' : ''}" data-act="twho" data-w="${esc(w)}">${w ? esc(w) : 'Chung'}</button>`).join('')}</div>` : ''}
     <label class="switch"><span>Trả góp</span><input type="checkbox" id="t-inst" ${txF.inst ? 'checked' : ''} data-act="tinst"></label>
     ${txF.inst ? `<div class="two"><div><label class="f" for="t-months">Số tháng</label><select class="in" id="t-months">${[3, 6, 9, 12, 18, 24, 36].map(n => `<option ${+(txF.months || (t && t.inst ? t.inst.months : 6)) === n ? 'selected' : ''}>${n}</option>`).join('')}</select></div>
@@ -645,7 +652,7 @@ function txForm(id, preset) {
 }
 function keepTxF() {
   if (!txF) return; const g = s => { const e = $(s); return e ? e.value : undefined; };
-  ['amtStr', 'note', 'date', 'months', 'feeStr'].forEach((k, i) => { const v = g(['#t-amt', '#t-note', '#t-date', '#t-months', '#t-fee'][i]); if (v !== undefined) txF[k] = v; });
+  ['amtStr', 'note', 'date', 'months', 'feeStr', 'catText'].forEach((k, i) => { const v = g(['#t-amt', '#t-note', '#t-date', '#t-months', '#t-fee', '#t-cattext'][i]); if (v !== undefined) txF[k] = v; });
 }
 function moneyHints() { document.querySelectorAll('[data-money]').forEach(i => { const h = document.getElementById(i.dataset.money); if (!h) return; const v = parseMoney(i.value); h.textContent = i.value.trim() ? (isNaN(v) ? 'Chưa hiểu số tiền này' : '= ' + vnd(v)) : ''; }); }
 
@@ -1204,6 +1211,7 @@ const A = {
     if (!cardById(txF.card)) return toast('Chọn thẻ nhé');
     const old = txF.id ? S.docs[txF.id].data : null;
     const t = { card: txF.card, date: txF.date || today(), amount, type: txF.type, note: (txF.note || '').trim(), cat: txF.type === 'chi' ? txF.cat : '', at: old ? old.at : Date.now() };
+    if (txF.type === 'chi' && txF.cat === 'khac' && (txF.catText || '').trim()) t.catText = txF.catText.trim().slice(0, 40);
     if (txF.type === 'chi' && txF.who && whoList().includes(txF.who)) t.who = txF.who;
     if (txF.type === 'chi' && txF.inst) { const fee = parseMoney(txF.feeStr || '0'); t.inst = { months: +txF.months || 6, fee: isNaN(fee) ? 0 : fee }; }
     put(txF.id || 't:' + uid(), 'tx', t);
@@ -1388,6 +1396,8 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Enter' && e.target.id === 'f-pass') A.unlock();
 });
 document.addEventListener('change', e => {
+  if (e.target.id === 't-card' && txF) { txF.card = e.target.value; txForm.draw(); return; }
+  if (e.target.id === 't-cat' && txF) { const v = e.target.value; if (v.startsWith('x:')) { txF.cat = 'khac'; txF.catText = v.slice(2); } else { txF.cat = v; txF.catText = ''; } txForm.draw(); if (v === 'khac') setTimeout(() => { const i = $('#t-cattext'); if (i) i.focus(); }, 50); return; }
   if (e.target.dataset && e.target.dataset.money != null && e.target.tagName === 'INPUT' && /[a-zà-ỹ]/i.test(e.target.value)) { const n = parseMoney(e.target.value); if (!isNaN(n)) { e.target.value = moneyIn(n); moneyHints(); } }
   if (e.target.id === 'ocr-file') { ocrRun(e.target.files); e.target.value = ''; return; }
   if (e.target.dataset && e.target.dataset.o && ocr.rows) { const r = ocr.rows[+e.target.dataset.i], k = e.target.dataset.o, v = e.target.value; if (k === 'amount') r.amount = parseMoney(v) || 0; else if (k === 'type') { r.type = v; r.cat = guessCat(r); ocrSheet.draw(); } else r[k] = v; return; }
