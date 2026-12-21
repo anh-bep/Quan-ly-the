@@ -76,7 +76,10 @@ let UI = Object.assign({ tab: 'home', month: ymOf(today()), card: 'all' }, (() =
 const saveUI = () => { try { localStorage.setItem(LSUI, JSON.stringify(UI)); } catch (e) {} };
 
 function settings() { const d = S.docs['setting:main']; return Object.assign({ remind: 5, mascot: 'heo' }, d && !d.deleted ? d.data : {}); }
+const FOOD_JAR = 'Hũ tiền ăn';
 const whoList = () => (settings().who || []).filter(Boolean);
+/* Lựa chọn "Ai chi" khi thêm giao dịch: Hũ tiền ăn luôn có, cộng với danh sách tự đặt trong Cài đặt */
+const whoOptions = () => [FOOD_JAR].concat(whoList().filter(w => w !== FOOD_JAR));
 function setSettings(p) { put('setting:main', 'setting', Object.assign(settings(), p)); }
 
 /* ================= DỮ LIỆU: THẺ & GIAO DỊCH ================= */
@@ -637,7 +640,8 @@ function txForm(id, preset) {
       ${customCats().length ? `<optgroup label="Danh mục đã tự gõ">${customCats().map(n => `<option value="x:${esc(n)}" ${txF.cat === 'khac' && txF.catText === n ? 'selected' : ''}>✏️ ${esc(n)}</option>`).join('')}</optgroup>` : ''}
       <option value="khac" ${txF.cat === 'khac' && !customCats().includes(txF.catText) ? 'selected' : ''}>🎁 Khác (tự gõ danh mục)</option></select>
     ${txF.cat === 'khac' && !customCats().includes(txF.catText) ? `<input class="in" id="t-cattext" style="margin-top:8px" placeholder="Gõ tên danh mục, vd: Thú cưng" maxlength="40" value="${esc(txF.catText || '')}">` : ''}
-    ${whoList().length ? `<label class="f">Ai chi</label><div class="chips">${[''].concat(whoList()).map(w => `<button type="button" class="chip txt ${txF.who === w ? 'on' : ''}" data-act="twho" data-w="${esc(w)}">${w ? esc(w) : 'Chung'}</button>`).join('')}</div>` : ''}
+    <label class="f" for="t-who">Ai chi / chi từ hũ nào</label>
+    <select class="in" id="t-who"><option value="" ${!txF.who ? 'selected' : ''}>Chung</option>${whoOptions().map(w => `<option value="${esc(w)}" ${txF.who === w ? 'selected' : ''}>${w === FOOD_JAR ? '🍲 ' : ''}${esc(w)}</option>`).join('')}</select>
     <label class="switch"><span>Trả góp</span><input type="checkbox" id="t-inst" ${txF.inst ? 'checked' : ''} data-act="tinst"></label>
     ${txF.inst ? `<div class="two"><div><label class="f" for="t-months">Số tháng</label><select class="in" id="t-months">${[3, 6, 9, 12, 18, 24, 36].map(n => `<option ${+(txF.months || (t && t.inst ? t.inst.months : 6)) === n ? 'selected' : ''}>${n}</option>`).join('')}</select></div>
       <div><label class="f" for="t-fee">Phí mỗi tháng</label><input class="in" id="t-fee" inputmode="decimal" data-money="h-fee" placeholder="0" value="${esc(txF.feeStr != null ? txF.feeStr : t && t.inst ? moneyIn(t.inst.fee) : '')}"></div></div><p class="hint" id="h-fee"></p>
@@ -1075,7 +1079,7 @@ async function gsheetSheet(fresh) {
   if (!session || !S.groupId) return toast('Đăng nhập trước nhé');
   const draw = (st) => `${shead('Google Sheet')}
     <p class="sub">Sheet dùng một <b>chìa khoá chỉ-xem</b> để tự lấy thẻ, giao dịch, sao kê của ví này theo giờ cố định. Chìa không sửa hay xoá được gì.</p>
-    <div class="box"><h3>Ai chi</h3><p class="mini" style="margin:2px 0 8px">Tên những người/quỹ muốn tách riêng, cách nhau dấu phẩy. Khi thêm chi tiêu sẽ có thêm nút chọn (mặc định "Chung"). Để trống thì ẩn.</p>
+    <div class="box"><h3>Ai chi</h3><p class="mini" style="margin:2px 0 8px">Tên những người/quỹ muốn tách riêng, cách nhau dấu phẩy. Khi thêm chi tiêu, chọn ở ô "Ai chi" (mặc định "Chung"). Mục "🍲 Hũ tiền ăn" luôn có sẵn.</p>
       <div class="two"><input class="in" id="g-who" placeholder="TA, Long, Quỹ khối" value="${esc(whoList().join(', '))}"><button class="btn sec" data-act="gWho">Lưu</button></div></div>
     <div class="box"><h3>Chìa khoá</h3>
       ${CRYPT.meta ? `<p class="sub" style="color:var(--bad)">Ví đang bật khoá mật mã nên Google Sheet không đọc được. Tắt khoá mật mã nếu muốn dùng Sheet.</p>` :
@@ -1211,7 +1215,7 @@ const A = {
     const old = txF.id ? S.docs[txF.id].data : null;
     const t = { card: txF.card, date: txF.date || today(), amount, type: txF.type, note: (txF.note || '').trim(), cat: txF.type === 'chi' ? txF.cat : '', at: old ? old.at : Date.now() };
     if (txF.type === 'chi' && txF.cat === 'khac' && (txF.catText || '').trim()) t.catText = txF.catText.trim().slice(0, 40);
-    if (txF.type === 'chi' && txF.who && whoList().includes(txF.who)) t.who = txF.who;
+    if (txF.type === 'chi' && txF.who && whoOptions().includes(txF.who)) t.who = txF.who;
     if (txF.type === 'chi' && txF.inst) { const fee = parseMoney(txF.feeStr || '0'); t.inst = { months: +txF.months || 6, fee: isNaN(fee) ? 0 : fee }; }
     put(txF.id || 't:' + uid(), 'tx', t);
     closeSheet(); rerender(); toast(txF.id ? 'Đã lưu' : `Đã ghi ${TYPES[t.type].toLowerCase()} ${vnd(amount)}`);
@@ -1395,6 +1399,7 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Enter' && e.target.id === 'f-pass') A.unlock();
 });
 document.addEventListener('change', e => {
+  if (e.target.id === 't-who' && txF) { txF.who = e.target.value; return; }
   if (e.target.id === 't-card' && txF) { txF.card = e.target.value; txForm.draw(); return; }
   if (e.target.id === 't-cat' && txF) { const v = e.target.value; if (v.startsWith('x:')) { txF.cat = 'khac'; txF.catText = v.slice(2); } else { txF.cat = v; txF.catText = ''; } txForm.draw(); if (v === 'khac') setTimeout(() => { const i = $('#t-cattext'); if (i) i.focus(); }, 50); return; }
   if (e.target.dataset && e.target.dataset.money != null && e.target.tagName === 'INPUT' && /[a-zà-ỹ]/i.test(e.target.value)) { const n = parseMoney(e.target.value); if (!isNaN(n)) { e.target.value = moneyIn(n); moneyHints(); } }
